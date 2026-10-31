@@ -1,58 +1,86 @@
-const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
+import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
 
 const userSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, unique: true, lowercase: true },
-    password: { type: String, required: true, minlength: 6 },
-    avatar: { type: String, default: '' },
-    level: {
+    fullName: {
       type: String,
-      enum: ['A1', 'A2', 'B1', 'B2', 'C1'],
-      default: 'A1',
+      required: [true, 'Họ và tên không được để trống'],
+      trim: true,
+      maxlength: [100, 'Họ và tên không được vượt quá 100 ký tự']
     },
-    goal: {
+    email: {
       type: String,
-      enum: ['interview', 'travel', 'business', 'daily'],
-      default: 'daily',
+      required: [true, 'Email không được để trống'],
+      unique: true,
+      lowercase: true,
+      trim: true,
+      match: [
+        /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/,
+        'Định dạng email không hợp lệ'
+      ]
     },
-    language: {
+    passwordHash: {
       type: String,
-      enum: ['vi', 'en'],
-      default: 'vi',
+      required: [true, 'Mật khẩu không được để trống']
     },
-    xp: { type: Number, default: 0 },
-    streak: { type: Number, default: 0 },
-    lastStudyDate: { type: Date, default: null },
-    totalSessions: { type: Number, default: 0 },
-    totalMinutes: { type: Number, default: 0 },
-    badges: [{ type: String }],
-    completedScenarios: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Scenario' }],
-    roadmap: {
-      currentWeek: { type: Number, default: 1 },
-      targetDate: { type: Date, default: null },
+    cefrLevel: {
+      type: String,
+      enum: ['A1', 'A2', 'B1', 'B2', 'C1', null],
+      default: null
     },
+    learningGoal: {
+      type: String,
+      enum: ['Daily Life', 'Travel', 'Work'],
+      default: 'Daily Life'
+    },
+    hasCompletedPlacement: {
+      type: Boolean,
+      default: false
+    },
+    xp: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    streakDays: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    lastActiveDate: {
+      type: Date,
+      default: null
+    },
+    preferences: {
+      theme: {
+        type: String,
+        enum: ['light', 'dark'],
+        default: 'light'
+      },
+      language: {
+        type: String,
+        enum: ['vi', 'en'],
+        default: 'vi'
+      }
+    }
   },
-  { timestamps: true }
+  {
+    timestamps: true
+  }
 );
 
-// Hash password before save
-userSchema.pre('save', async function () {
-  if (!this.isModified('password')) return;
-  this.password = await bcrypt.hash(this.password, 12);
-});
-
-// Compare password
+// Method to verify password
 userSchema.methods.comparePassword = async function (candidatePassword) {
-  return bcrypt.compare(candidatePassword, this.password);
+  return await bcrypt.compare(candidatePassword, this.passwordHash);
 };
 
-// Remove password from JSON output
-userSchema.methods.toJSON = function () {
-  const obj = this.toObject();
-  delete obj.password;
-  return obj;
+// Method to return safe public user object (strip passwordHash)
+userSchema.methods.toPublicJSON = function () {
+  const userObject = this.toObject();
+  delete userObject.passwordHash;
+  return userObject;
 };
 
-module.exports = mongoose.model('User', userSchema);
+export const User = mongoose.model('User', userSchema);
+

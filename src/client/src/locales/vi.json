@@ -1,0 +1,31 @@
+{
+  "nav": {
+    "dashboard": "Tổng quan",
+    "scenarios": "Chủ đề",
+    "vocabulary": "Từ vựng & Flashcard"
+  },
+  "header": {
+    "streak": "ngày liên tiếp",
+    "xp": "XP",
+    "profile": "Hồ sơ cá nhân",
+    "darkMode": "Chế độ tối",
+    "lightMode": "Chế độ sáng",
+    "language": "Ngôn ngữ",
+    "vietnamese": "Tiếng Việt",
+    "english": "English",
+    "logout": "Đăng xuất"
+  },
+  "profile": {
+    "title": "Hồ sơ người học",
+    "fullName": "Họ và tên",
+    "email": "Email",
+    "cefrLevel": "Trình độ hiện tại",
+    "learningGoal": "Mục tiêu học tập",
+    "totalXp": "Tổng điểm kinh nghiệm",
+    "streak": "Chuỗi ngày học liên tiếp",
+    "joinedAt": "Ngày tham gia",
+    "save": "Lưu thay đổi",
+    "close": "Đóng"
+  }
+}
+

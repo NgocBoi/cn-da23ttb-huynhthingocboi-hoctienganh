@@ -1,0 +1,31 @@
+{
+  "nav": {
+    "dashboard": "Dashboard",
+    "scenarios": "Scenarios",
+    "vocabulary": "Vocabulary & Flashcards"
+  },
+  "header": {
+    "streak": "day streak",
+    "xp": "XP",
+    "profile": "Profile",
+    "darkMode": "Dark Mode",
+    "lightMode": "Light Mode",
+    "language": "Language",
+    "vietnamese": "Tiếng Việt",
+    "english": "English",
+    "logout": "Log out"
+  },
+  "profile": {
+    "title": "Learner Profile",
+    "fullName": "Full Name",
+    "email": "Email",
+    "cefrLevel": "Current Level",
+    "learningGoal": "Learning Goal",
+    "totalXp": "Total Experience",
+    "streak": "Current Streak",
+    "joinedAt": "Member Since",
+    "save": "Save Changes",
+    "close": "Close"
+  }
+}
+

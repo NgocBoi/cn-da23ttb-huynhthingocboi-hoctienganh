@@ -1,72 +1,168 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
-import toast from 'react-hot-toast';
-import { FiMail, FiLock, FiArrowRight } from 'react-icons/fi';
+import React, { useState } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Mail, Lock, Eye, EyeOff, LogIn, AlertCircle, Sparkles } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 
 export default function LoginPage() {
-  const [form, setForm] = useState({ email: '', password: '' });
-  const [loading, setLoading] = useState(false);
-  const { login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { login } = useAuth();
+
+  const [formData, setFormData] = useState({
+    email: '',
+    password: '',
+  });
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(
+    location.search.includes('expired=true')
+      ? 'Phiên đăng nhập của bạn đã hết hạn. Vui lòng đăng nhập lại.'
+      : ''
+  );
+
+  const handleChange = (e) => {
+    setFormData({ ...formData, [e.target.name]: e.target.value });
+    if (error) setError('');
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setLoading(true);
+    setError('');
+
+    if (!formData.email.trim() || !formData.password) {
+      setError('Vui lòng điền đầy đủ email và mật khẩu');
+      return;
+    }
+
     try {
-      await login(form.email, form.password);
-      toast.success('Chào mừng trở lại! 🎉');
-      navigate('/dashboard');
+      setLoading(true);
+      const user = await login(formData.email, formData.password);
+      
+      // Điều hướng dựa trên trạng thái hoàn thành onboarding
+      if (!user.cefrLevel && !user.hasCompletedPlacement) {
+        navigate('/onboarding');
+      } else {
+        navigate('/dashboard');
+      }
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Đăng nhập thất bại');
+      setError(err.message || 'Đăng nhập không thành công. Vui lòng thử lại.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: 'var(--bg-base)' }}>
-      {/* Background glow */}
-      <div style={{ position: 'fixed', top: '30%', left: '50%', transform: 'translate(-50%,-50%)', width: 600, height: 600, borderRadius: '50%', background: 'radial-gradient(circle, rgba(108,99,255,0.1) 0%, transparent 70%)', pointerEvents: 'none' }} />
-
-      <div className="card animate-fadeInUp" style={{ width: '100%', maxWidth: 440, padding: 40 }}>
-        <div style={{ textAlign: 'center', marginBottom: 32 }}>
-          <div style={{ fontSize: '3rem', marginBottom: 12 }}>🎙️</div>
-          <h1 style={{ fontSize: '1.8rem', marginBottom: 6 }}>Chào mừng trở lại</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Đăng nhập để tiếp tục luyện tập</p>
+    <div className="min-h-screen flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-gray-50 via-white to-primary-50 dark:from-gray-900 dark:via-gray-900 dark:to-gray-800">
+      <div className="max-w-md w-full">
+        {/* Logo & Header */}
+        <div className="text-center mb-8">
+          <Link to="/" className="inline-flex items-center space-x-3 mb-4">
+            <div className="w-12 h-12 rounded-2xl bg-primary-600 flex items-center justify-center text-white font-extrabold text-2xl shadow-lg shadow-primary-600/30">
+              S
+            </div>
+            <span className="text-3xl font-black bg-gradient-to-r from-primary-600 to-emerald-500 bg-clip-text text-transparent">
+              SpeakingAI
+            </span>
+          </Link>
+          <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
+            Chào mừng bạn quay trở lại!
+          </h2>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+            Đăng nhập để tiếp tục hành trình phản xạ tiếng Anh tự nhiên
+          </p>
         </div>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div className="form-group">
-            <label>Email</label>
-            <div style={{ position: 'relative' }}>
-              <FiMail style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-              <input className="input" type="email" placeholder="you@example.com" value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                style={{ paddingLeft: 40 }} required />
+        {/* Card Form */}
+        <div className="bg-white dark:bg-gray-800 rounded-3xl p-6 sm:p-8 shadow-xl border border-gray-100 dark:border-gray-700/80">
+          {error && (
+            <div className="mb-6 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 flex items-start space-x-3 text-rose-700 dark:text-rose-300 text-sm">
+              <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
-          </div>
+          )}
 
-          <div className="form-group">
-            <label>Mật khẩu</label>
-            <div style={{ position: 'relative' }}>
-              <FiLock style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-              <input className="input" type="password" placeholder="••••••••" value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-                style={{ paddingLeft: 40 }} required />
+          <form onSubmit={handleSubmit} className="space-y-5">
+            {/* Email */}
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                Địa chỉ Email
+              </label>
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
+                  <Mail className="w-5 h-5" />
+                </div>
+                <input
+                  type="email"
+                  name="email"
+                  value={formData.email}
+                  onChange={handleChange}
+                  placeholder="name@example.com"
+                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-600 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 text-gray-900 dark:text-white placeholder-gray-400 outline-none transition text-sm"
+                  required
+                />
+              </div>
             </div>
+
+            {/* Mật khẩu */}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  Mật khẩu
+                </label>
+              </div>
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  value={formData.password}
+                  onChange={handleChange}
+                  placeholder="••••••••"
+                  className="w-full pl-10 pr-12 py-3 rounded-xl bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-600 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 text-gray-900 dark:text-white placeholder-gray-400 outline-none transition text-sm"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition"
+                >
+                  {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Nút Đăng nhập */}
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3.5 px-4 rounded-xl bg-primary-600 hover:bg-primary-700 active:bg-primary-800 text-white font-bold text-sm shadow-md shadow-primary-600/30 hover:shadow-lg transition flex items-center justify-center space-x-2 disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {loading ? (
+                <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : (
+                <>
+                  <LogIn className="w-5 h-5" />
+                  <span>Đăng nhập</span>
+                </>
+              )}
+            </button>
+          </form>
+
+          {/* Chuyển sang Đăng ký */}
+          <div className="mt-8 pt-6 border-t border-gray-100 dark:border-gray-700 text-center text-sm text-gray-500 dark:text-gray-400">
+            Bạn chưa có tài khoản?{' '}
+            <Link
+              to="/register"
+              className="font-bold text-primary-600 dark:text-primary-400 hover:underline inline-flex items-center"
+            >
+              Tạo tài khoản mới
+            </Link>
           </div>
-
-          <button type="submit" className="btn btn-primary" style={{ marginTop: 8, width: '100%', padding: '14px' }} disabled={loading}>
-            {loading ? <span className="loader" style={{ width: 20, height: 20, borderWidth: 2 }} /> : <><FiArrowRight /> Đăng nhập</>}
-          </button>
-        </form>
-
-        <p style={{ textAlign: 'center', marginTop: 20, color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-          Chưa có tài khoản?{' '}
-          <Link to="/register" style={{ color: 'var(--primary-light)', fontWeight: 600 }}>Đăng ký ngay</Link>
-        </p>
+        </div>
       </div>
     </div>
   );
 }
+

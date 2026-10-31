@@ -1,0 +1,25 @@
+{
+  "name": "speaking-ai",
+  "version": "1.0.0",
+  "description": "AI-powered contextual English speaking learning web application",
+  "scripts": {
+    "dev": "concurrently \"npm run server\" \"npm run client\"",
+    "server": "npm --prefix server run dev",
+    "client": "npm --prefix client run dev",
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "keywords": [
+    "english-speaking",
+    "ai",
+    "gemini",
+    "react",
+    "nodejs",
+    "mongodb"
+  ],
+  "author": "",
+  "license": "ISC"
+}
+
