@@ -26,6 +26,37 @@
     "joinedAt": "Ngày tham gia",
     "save": "Lưu thay đổi",
     "close": "Đóng"
+  },
+  "scenarios": {
+    "title": "Chủ đề",
+    "subtitle": "Chọn ngữ cảnh bạn muốn nhập vai để rèn phản xạ giao tiếp tự nhiên",
+    "createBtn": "+ Tạo tình huống",
+    "tabExplore": "Khám phá chủ đề",
+    "tabInProgress": "Đang học",
+    "tabHistory": "Lịch sử luyện tập",
+    "searchPlaceholder": "Tìm kiếm tình huống, từ khóa, vai trò...",
+    "categoryDailyLife": "☕ Đời sống",
+    "categoryTravel": "✈️ Du lịch",
+    "categoryWork": "💼 Công việc",
+    "resetFilter": "Xem lại tất cả",
+    "level": "Cấp độ",
+    "roleAI": "Vai trò AI",
+    "roleUser": "Vai trò của bạn",
+    "vocabCount": "từ vựng mẫu",
+    "startPractice": "Luyện tập ngay",
+    "statusNotStarted": "Chưa học",
+    "statusInProgress": "Đang học",
+    "statusCompleted": "Đã hoàn thành",
+    "clearHistory": "Xóa hết",
+    "deleteHistoryItem": "Xóa hội thoại",
+    "emptyScenarios": "Không tìm thấy tình huống phù hợp với bộ lọc.",
+    "emptyHistory": "Bạn chưa có phiên luyện tập nào trong lịch sử.",
+    "previewTitle": "Chi tiết tình huống",
+    "previewContext": "Bối cảnh tình huống",
+    "previewObjectives": "Mục tiêu giao tiếp",
+    "previewVocab": "5 Từ vựng / Mẫu câu gợi ý",
+    "previewHistory": "Lịch sử đã luyện",
+    "previewStartBtn": "Bắt đầu ngay"
   }
 }
 

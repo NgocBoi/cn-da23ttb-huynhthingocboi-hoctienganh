@@ -51,6 +51,38 @@ export const protect = async (req, res, next) => {
 };
 
 /**
+ * Middleware tùy chọn xác thực (nếu có token thì gán req.user, nếu không vẫn tiếp tục)
+ */
+export const optionalAuth = async (req, res, next) => {
+  try {
+    let token = null;
+    if (
+      req.headers.authorization &&
+      req.headers.authorization.startsWith('Bearer ')
+    ) {
+      token = req.headers.authorization.split(' ')[1];
+    }
+
+    if (!token) {
+      return next();
+    }
+
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_SECRET || 'speaking_ai_default_secret_key'
+    );
+    const currentUser = await User.findById(decoded.id);
+    if (currentUser) {
+      req.user = currentUser;
+    }
+    next();
+  } catch (err) {
+    // Không chặn luồng nếu token lỗi/hết hạn ở middleware tùy chọn
+    next();
+  }
+};
+
+/**
  * Middleware kiểm tra quyền sở hữu dữ liệu theo userId (FR-1.4)
  * @param {string} resourceUserField - Trường chứa ObjectId của User trong document (mặc định 'userId')
  */

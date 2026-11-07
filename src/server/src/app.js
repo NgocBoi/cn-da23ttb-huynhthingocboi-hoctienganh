@@ -4,6 +4,8 @@ import { errorHandler } from './middlewares/errorHandler.js';
 import authRoutes from './routes/authRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import placementRoutes from './routes/placementRoutes.js';
+import scenarioRoutes from './routes/scenarioRoutes.js';
+import sessionRoutes from './routes/sessionRoutes.js';
 
 const app = express();
 
@@ -29,6 +31,8 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/placement', placementRoutes);
+app.use('/api/scenarios', scenarioRoutes);
+app.use('/api/sessions', sessionRoutes);
 
 // Global Error Handler
 app.use(errorHandler);

@@ -26,6 +26,37 @@
     "joinedAt": "Member Since",
     "save": "Save Changes",
     "close": "Close"
+  },
+  "scenarios": {
+    "title": "Scenarios",
+    "subtitle": "Choose a context to role-play and develop natural conversational reflexes",
+    "createBtn": "+ Create Scenario",
+    "tabExplore": "Explore All",
+    "tabInProgress": "In Progress",
+    "tabHistory": "Practice History",
+    "searchPlaceholder": "Search scenarios, keywords, roles...",
+    "categoryDailyLife": "☕ Daily Life",
+    "categoryTravel": "✈️ Travel",
+    "categoryWork": "💼 Work",
+    "resetFilter": "Show All",
+    "level": "Level",
+    "roleAI": "AI Role",
+    "roleUser": "Your Role",
+    "vocabCount": "sample phrases",
+    "startPractice": "Practice Now",
+    "statusNotStarted": "Not started",
+    "statusInProgress": "In progress",
+    "statusCompleted": "Completed",
+    "clearHistory": "Clear All",
+    "deleteHistoryItem": "Delete Chat",
+    "emptyScenarios": "No scenarios found matching your filters.",
+    "emptyHistory": "You do not have any practice sessions in your history yet.",
+    "previewTitle": "Scenario Preview",
+    "previewContext": "Scenario Context",
+    "previewObjectives": "Conversation Objectives",
+    "previewVocab": "5 Sample Vocabularies & Phrases",
+    "previewHistory": "Practice History",
+    "previewStartBtn": "Start Speaking"
   }
 }
 
