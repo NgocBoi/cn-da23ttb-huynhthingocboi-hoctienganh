@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { X, Sparkles, Plus, Loader2 } from 'lucide-react';
+import { useLanguage } from '../../contexts/LanguageContext';
 
-export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }) {
+export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess, onCreateScenario }) {
+  const { language } = useLanguage();
+  const isEnMode = language === 'en';
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Daily Life');
   const [cefrLevel, setCefrLevel] = useState('A2');
@@ -14,9 +17,9 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }
   if (!isOpen) return null;
 
   const categories = [
-    { id: 'Daily Life', label: '☕ Đời sống' },
-    { id: 'Travel', label: '✈️ Du lịch' },
-    { id: 'Work', label: '💼 Công việc' },
+    { id: 'Daily Life', label: isEnMode ? '☕ Daily Life' : '☕ Đời sống' },
+    { id: 'Travel', label: isEnMode ? '✈️ Travel' : '✈️ Du lịch' },
+    { id: 'Work', label: isEnMode ? '💼 Work' : '💼 Công việc' },
   ];
 
   const cefrLevels = ['A1', 'A2', 'B1', 'B2', 'C1'];
@@ -24,29 +27,39 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!title.trim()) {
-      setError('Vui lòng nhập tiêu đề tình huống.');
+      setError(isEnMode ? 'Please enter a scenario title.' : 'Vui lòng nhập tiêu đề tình huống.');
       return;
     }
     if (!contextDescription.trim()) {
-      setError('Vui lòng nhập mô tả bối cảnh muốn luyện nói.');
+      setError(
+        isEnMode
+          ? 'Please enter the context description you want to practice.'
+          : 'Vui lòng nhập mô tả bối cảnh muốn luyện nói.'
+      );
       return;
     }
 
     try {
       setLoading(true);
       setError('');
-      await onCreateSuccess({
-        title: title.trim(),
-        category,
-        cefrLevel,
-        contextDescription: contextDescription.trim(),
-        aiRole: aiRole.trim() || 'AI Partner',
-        userRole: userRole.trim() || 'Learner',
-        icon: category === 'Travel' ? '✈️' : category === 'Work' ? '💼' : '☕',
-      });
+      const submitFn = onCreateSuccess || onCreateScenario;
+      if (submitFn) {
+        await submitFn({
+          title: title.trim(),
+          category,
+          cefrLevel,
+          contextDescription: contextDescription.trim(),
+          aiRole: aiRole.trim() || 'AI Partner',
+          userRole: userRole.trim() || 'Learner',
+          icon: category === 'Travel' ? '✈️' : category === 'Work' ? '💼' : '☕',
+        });
+      }
       onClose();
     } catch (err) {
-      setError(err.message || 'Không thể tạo tình huống. Vui lòng thử lại.');
+      setError(
+        err.message ||
+          (isEnMode ? 'Failed to create scenario. Please try again.' : 'Không thể tạo tình huống. Vui lòng thử lại.')
+      );
     } finally {
       setLoading(false);
     }
@@ -62,7 +75,7 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }
               <Sparkles className="w-5 h-5" />
             </div>
             <h3 className="text-lg font-black text-gray-900 dark:text-white">
-              Tạo tình huống tùy chỉnh
+              {isEnMode ? 'Create Custom Scenario' : 'Tạo tình huống tùy chỉnh'}
             </h3>
           </div>
           <button
@@ -84,13 +97,17 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }
           {/* Tiêu đề */}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-              Tiêu đề tình huống <span className="text-rose-500">*</span>
+              {isEnMode ? 'Scenario Title' : 'Tiêu đề tình huống'} <span className="text-rose-500">*</span>
             </label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="VD: Gọi món tại quầy đồ ăn nhanh..."
+              placeholder={
+                isEnMode
+                  ? 'e.g. Ordering at a Fast Food Counter...'
+                  : 'VD: Gọi món tại quầy đồ ăn nhanh...'
+              }
               className="w-full px-4 py-2.5 rounded-2xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 transition"
             />
           </div>
@@ -98,7 +115,7 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }
           {/* Chọn Danh mục */}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-              Chủ đề
+              {isEnMode ? 'Category' : 'Chủ đề'}
             </label>
             <div className="grid grid-cols-3 gap-2">
               {categories.map((cat) => (
@@ -121,7 +138,7 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }
           {/* Chọn Trình độ CEFR */}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-              Trình độ CEFR mong muốn
+              {isEnMode ? 'Target CEFR Level' : 'Trình độ CEFR mong muốn'}
             </label>
             <div className="grid grid-cols-5 gap-1.5">
               {cefrLevels.map((lvl) => (
@@ -144,13 +161,18 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }
           {/* Mô tả bối cảnh */}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-              Mô tả bối cảnh tình huống <span className="text-rose-500">*</span>
+              {isEnMode ? 'Context Description' : 'Mô tả bối cảnh tình huống'}{' '}
+              <span className="text-rose-500">*</span>
             </label>
             <textarea
               rows={3}
               value={contextDescription}
               onChange={(e) => setContextDescription(e.target.value)}
-              placeholder="Nhập bối cảnh bạn muốn luyện nói (ví dụ: Bạn đang ở nhà ga tàu điện ngầm và muốn hỏi đường đến bảo tàng)..."
+              placeholder={
+                isEnMode
+                  ? 'Describe the situation you want to practice (e.g. You are at a subway station asking for directions to the museum)...'
+                  : 'Nhập bối cảnh bạn muốn luyện nói (ví dụ: Bạn đang ở nhà ga tàu điện ngầm và muốn hỏi đường đến bảo tàng)...'
+              }
               className="w-full px-4 py-2.5 rounded-2xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 transition resize-none"
             />
           </div>
@@ -159,25 +181,25 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-                Vai trò của AI
+                {isEnMode ? 'AI Role' : 'Vai trò của AI'}
               </label>
               <input
                 type="text"
                 value={aiRole}
                 onChange={(e) => setAiRole(e.target.value)}
-                placeholder="VD: Station Officer"
+                placeholder="e.g. Station Officer"
                 className="w-full px-3 py-2 rounded-2xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 transition"
               />
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-                Vai trò của bạn
+                {isEnMode ? 'Your Role' : 'Vai trò của bạn'}
               </label>
               <input
                 type="text"
                 value={userRole}
                 onChange={(e) => setUserRole(e.target.value)}
-                placeholder="VD: Commuter"
+                placeholder="e.g. Commuter"
                 className="w-full px-3 py-2 rounded-2xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 transition"
               />
             </div>
@@ -190,7 +212,7 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }
               onClick={onClose}
               className="px-4 py-2.5 rounded-2xl text-xs font-bold text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition"
             >
-              Hủy
+              {isEnMode ? 'Cancel' : 'Hủy'}
             </button>
             <button
               type="submit"
@@ -200,12 +222,12 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess }
               {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Đang khởi tạo...</span>
+                  <span>{isEnMode ? 'Creating...' : 'Đang khởi tạo...'}</span>
                 </>
               ) : (
                 <>
                   <Plus className="w-4 h-4" />
-                  <span>Tạo & Bắt đầu</span>
+                  <span>{isEnMode ? 'Create & Start' : 'Tạo & Bắt đầu'}</span>
                 </>
               )}
             </button>

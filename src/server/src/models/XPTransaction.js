@@ -43,4 +43,5 @@ const xpTransactionSchema = new mongoose.Schema(
 );
 
 export const XPTransaction = mongoose.model('XPTransaction', xpTransactionSchema);
+export default XPTransaction;
 

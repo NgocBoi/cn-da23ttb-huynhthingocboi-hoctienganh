@@ -10,6 +10,9 @@ router.use(protect);
 router.post('/start', sessionController.startSession);
 router.get('/', sessionController.getUserSessions);
 router.get('/:id', sessionController.getSessionById);
+router.post('/:id/messages', sessionController.sendMessage);
+router.post('/:id/hint', sessionController.getSessionHint);
+router.post('/:id/complete', sessionController.completeSession);
 router.delete('/:id', sessionController.deleteSession);
 router.delete('/', sessionController.clearUserSessions);
 

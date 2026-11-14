@@ -121,3 +121,89 @@ export const clearUserSessions = async (req, res, next) => {
   }
 };
 
+/**
+ * @route   POST /api/sessions/:id/messages
+ * @desc    Gửi tin nhắn của người dùng và nhận câu thoại phản hồi của AI
+ * @access  Private (JWT Required)
+ */
+export const sendMessage = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { id } = req.params;
+    const { content, clientMessageId, inputMode, speechMetadata } = req.body;
+
+    const result = await sessionService.sendMessage({
+      sessionId: id,
+      userId,
+      content,
+      clientMessageId,
+      inputMode,
+      speechMetadata
+    });
+
+    res.status(200).json({
+      status: 'success',
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @route   POST /api/sessions/:id/hint
+ * @desc    Xin gợi ý từ khóa và câu trả lời mẫu theo ngữ cảnh lượt hiện tại
+ * @access  Private (JWT Required)
+ */
+export const getSessionHint = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { id } = req.params;
+    const language = req.body?.language || req.user?.preferences?.language || 'vi';
+
+    const result = await sessionService.getSessionHint({
+      sessionId: id,
+      userId,
+      language
+    });
+
+    res.status(200).json({
+      status: 'success',
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @route   POST /api/sessions/:id/complete
+ * @desc    Đánh dấu kết thúc phiên luyện tập, chấm điểm AI 4 khía cạnh & cộng XP
+ * @access  Private (JWT Required)
+ */
+export const completeSession = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { id } = req.params;
+    const language = req.body?.language || req.user?.preferences?.language || 'vi';
+
+    const session = await sessionService.completeSession({
+      sessionId: id,
+      userId,
+      language
+    });
+
+    res.status(200).json({
+      status: 'success',
+      message: 'Đã kết thúc và đánh giá phiên luyện tập thành công.',
+      data: {
+        session,
+        feedback: session.feedback,
+        xpEarned: session.xpEarned || 0
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+

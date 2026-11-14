@@ -12,6 +12,8 @@ import PlacementTestPage from './pages/PlacementTestPage';
 import DashboardPage from './pages/DashboardPage';
 import ScenariosPage from './pages/ScenariosPage';
 import VocabularyPage from './pages/VocabularyPage';
+import FlashcardsPage from './pages/FlashcardsPage';
+import ChatPage from './pages/ChatPage';
 import AppShell from './components/layout/AppShell';
 
 // Protected Route Component
@@ -55,6 +57,28 @@ function PublicOnlyRoute({ children }) {
   return children;
 }
 
+// Điều hướng trang chủ: Người dùng đã đăng nhập chuyển thẳng vào Dashboard, khách xem LandingPage
+function RootRoute() {
+  const { isAuthenticated, user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+        <div className="w-8 h-8 border-3 border-primary-600 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (isAuthenticated) {
+    if (!user?.cefrLevel && !user?.hasCompletedPlacement) {
+      return <Navigate to="/onboarding" replace />;
+    }
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return <LandingPage />;
+}
+
 export default function App() {
   return (
     <ThemeProvider>
@@ -62,8 +86,8 @@ export default function App() {
         <AuthProvider>
           <Router>
             <Routes>
-              {/* Trang chủ công khai */}
-              <Route path="/" element={<LandingPage />} />
+              {/* Trang chủ: tự động chuyển vào Dashboard nếu đã đăng nhập */}
+              <Route path="/" element={<RootRoute />} />
 
               {/* Public Only (chỉ dành cho khách chưa đăng nhập) */}
               <Route
@@ -128,6 +152,28 @@ export default function App() {
                   <ProtectedRoute>
                     <AppShell>
                       <VocabularyPage />
+                    </AppShell>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/flashcards"
+                element={
+                  <ProtectedRoute>
+                    <AppShell>
+                      <FlashcardsPage />
+                    </AppShell>
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Phòng Chat Hội Thoại Luyện Nói theo lượt */}
+              <Route
+                path="/sessions/:id/chat"
+                element={
+                  <ProtectedRoute>
+                    <AppShell>
+                      <ChatPage />
                     </AppShell>
                   </ProtectedRoute>
                 }

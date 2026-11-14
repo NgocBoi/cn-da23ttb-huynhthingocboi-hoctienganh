@@ -132,4 +132,5 @@ scenarioSchema.index({ isCustom: 1, createdBy: 1 });
 scenarioSchema.index({ title: 'text', contextDescription: 'text' });
 
 export const Scenario = mongoose.model('Scenario', scenarioSchema);
+export default Scenario;
 

@@ -179,4 +179,5 @@ export const ConversationSession = mongoose.model(
   'ConversationSession',
   conversationSessionSchema
 );
+export default ConversationSession;
 

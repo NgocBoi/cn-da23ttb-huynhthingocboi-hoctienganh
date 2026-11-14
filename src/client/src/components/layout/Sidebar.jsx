@@ -63,17 +63,6 @@ export default function Sidebar() {
           );
         })}
       </nav>
-
-      {/* Mini Motivational Banner */}
-      <div className="p-4 rounded-2xl bg-gradient-to-br from-primary-50 to-emerald-50 dark:from-gray-900 dark:to-primary-950/40 border border-primary-100/60 dark:border-primary-800/40">
-        <div className="flex items-center space-x-2 text-primary-700 dark:text-primary-300 text-xs font-bold mb-1">
-          <Sparkles className="w-4 h-4 text-primary-600" />
-          <span>Mẹo học hôm nay</span>
-        </div>
-        <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
-          Nói chậm, tròn vành rõ chữ bằng tiếng Anh giúp não bộ ghi nhớ phát âm sâu hơn.
-        </p>
-      </div>
     </aside>
   );
 }

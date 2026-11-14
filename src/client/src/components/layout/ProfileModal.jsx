@@ -6,7 +6,8 @@ import api from '../../services/api';
 
 export default function ProfileModal({ isOpen, onClose }) {
   const { user, updateUser } = useAuth();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const isEnMode = language === 'en';
 
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [learningGoal, setLearningGoal] = useState(user?.learningGoal || 'Daily Life');
@@ -28,21 +29,21 @@ export default function ProfileModal({ isOpen, onClose }) {
         learningGoal,
       });
       updateUser(res.data.data.user);
-      setSuccessMsg('Cập nhật hồ sơ thành công!');
+      setSuccessMsg(isEnMode ? 'Profile updated successfully!' : 'Cập nhật hồ sơ thành công!');
       setTimeout(() => {
         setSuccessMsg('');
         onClose();
       }, 1200);
     } catch (err) {
-      setErrorMsg(err.message || 'Không thể cập nhật hồ sơ');
+      setErrorMsg(err.message || (isEnMode ? 'Failed to update profile' : 'Không thể cập nhật hồ sơ'));
     } finally {
       setLoading(false);
     }
   };
 
   const formatDate = (dateString) => {
-    if (!dateString) return 'Mới tham gia';
-    return new Date(dateString).toLocaleDateString('vi-VN', {
+    if (!dateString) return isEnMode ? 'Recently joined' : 'Mới tham gia';
+    return new Date(dateString).toLocaleDateString(isEnMode ? 'en-US' : 'vi-VN', {
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
@@ -99,7 +100,7 @@ export default function ProfileModal({ isOpen, onClose }) {
             <div className="inline-flex items-center justify-center text-primary-600 mb-1">
               <Award className="w-4 h-4 mr-1" />
               <span className="font-extrabold text-base text-gray-900 dark:text-white">
-                {user?.cefrLevel || 'Chưa test'}
+                {user?.cefrLevel || (isEnMode ? 'Not tested' : 'Chưa test')}
               </span>
             </div>
             <p className="text-xs text-gray-500 dark:text-gray-400">CEFR</p>
@@ -147,9 +148,15 @@ export default function ProfileModal({ isOpen, onClose }) {
                 onChange={(e) => setLearningGoal(e.target.value)}
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-600 focus:border-primary-500 text-gray-900 dark:text-white text-sm outline-none transition"
               >
-                <option value="Daily Life">Giao tiếp đời sống hàng ngày</option>
-                <option value="Travel">Du lịch & Khám phá thế giới</option>
-                <option value="Work">Công việc & Phỏng vấn tuyển dụng</option>
+                <option value="Daily Life">
+                  {isEnMode ? 'Daily Life Communication' : 'Giao tiếp đời sống hàng ngày'}
+                </option>
+                <option value="Travel">
+                  {isEnMode ? 'Travel & World Exploration' : 'Du lịch & Khám phá thế giới'}
+                </option>
+                <option value="Work">
+                  {isEnMode ? 'Work & Job Interview' : 'Công việc & Phỏng vấn tuyển dụng'}
+                </option>
               </select>
             </div>
           </div>
@@ -174,7 +181,7 @@ export default function ProfileModal({ isOpen, onClose }) {
               disabled={loading}
               className="px-5 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-bold shadow-md shadow-primary-600/30 transition disabled:opacity-50"
             >
-              {loading ? 'Đang lưu...' : t('profile.save')}
+              {loading ? (isEnMode ? 'Saving...' : 'Đang lưu...') : t('profile.save')}
             </button>
           </div>
         </form>

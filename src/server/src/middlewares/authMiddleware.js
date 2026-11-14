@@ -108,3 +108,6 @@ export const checkOwnership = (resourceUserField = 'userId') => {
   };
 };
 
+export const authMiddleware = protect;
+export default protect;
+

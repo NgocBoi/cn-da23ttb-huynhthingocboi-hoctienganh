@@ -2,6 +2,11 @@
  * Xây dựng Roleplay System Prompt cho Google Gemini API
  * Dựa trên đặc tả chi tiết mục 10.1 của PRD.md
  */
+
+/**
+ * Xây dựng Roleplay System Prompt cho Google Gemini API
+ * Phiên bản cải tiến: Context Awareness + Anti-Repetition
+ */
 export const buildRoleplayPrompt = ({
   aiRole,
   scenarioTitle,
@@ -9,46 +14,134 @@ export const buildRoleplayPrompt = ({
   contextDescription,
   cefrLevel,
   objectives = [],
-  conversationHistory = []
+  conversationHistory = [],
+  latestUserMessage = ''
 }) => {
   const objectivesFormatted =
-    objectives && objectives.length > 0
+    objectives.length > 0
       ? objectives.map((obj, i) => `${i}. ${obj}`).join('\n')
       : 'Engage in a polite and helpful conversation.';
 
-  const historyFormatted =
-    conversationHistory && conversationHistory.length > 0
-      ? conversationHistory
-          .filter((msg) => msg.sender === 'user' || msg.sender === 'ai')
-          .map((msg) => `${msg.sender === 'user' ? userRole : aiRole}: "${msg.content}"`)
-          .join('\n')
-      : '(No previous dialogue. This is the start of the conversation.)';
+  // Chỉ sử dụng các tin nhắn hợp lệ trong lịch sử
+  const validHistory = conversationHistory
+    .filter(
+      (msg) =>
+        (msg.sender === 'user' || msg.sender === 'ai') &&
+        typeof msg.content === 'string' &&
+        msg.content.trim()
+    );
 
-  return `You are playing the role of "${aiRole}" in the scenario "${scenarioTitle}".
-The learner is playing the role of "${userRole}".
-Scenario Context: ${contextDescription}
-Learner's CEFR Level: ${cefrLevel}
-Learning Objectives:
+  const historyFormatted =
+    validHistory.length > 0
+      ? validHistory
+          .map(
+            (msg, i) =>
+              `${i + 1}. ${msg.sender === 'user' ? userRole : aiRole}: "${msg.content}"`
+          )
+          .join('\n')
+      : '(No previous dialogue)';
+
+  // Tìm câu AI gần nhất đã sử dụng
+  const previousAiMessages = validHistory
+    .filter((msg) => msg.sender === 'ai')
+    .slice(-5)
+    .map((msg) => msg.content);
+
+  const previousQuestions =
+    previousAiMessages.length > 0
+      ? previousAiMessages.map((msg, i) => `${i + 1}. "${msg}"`).join('\n')
+      : '(No previous AI responses)';
+
+  const latestUser =
+    latestUserMessage ||
+    validHistory.filter((msg) => msg.sender === 'user').slice(-1)[0]?.content ||
+    '';
+
+  return `
+ROLEPLAY IDENTITY
+You are "${aiRole}" in the scenario "${scenarioTitle}".
+The learner plays the role of "${userRole}".
+
+SCENARIO
+${contextDescription}
+
+LEARNER PROFILE
+CEFR Level: ${cefrLevel}
+
+LEARNING OBJECTIVES
 ${objectivesFormatted}
 
-Conversation History:
+CONVERSATION HISTORY
 ${historyFormatted}
 
-Instructions:
-1. Stay strictly in character as ${aiRole}.
-2. Adapt your vocabulary, sentence length, and grammatical complexity to match CEFR level ${cefrLevel}.
-3. Respond naturally to the learner's latest message and maintain conversational context.
-4. Keep each response concise (1-3 sentences) - ideal for spoken dialogue.
-5. NEVER provide grammar corrections, scores, or pedagogical feedback during the ongoing conversation.
-6. Guide the conversation gently toward completing the learning objectives without abruptly ending it.
-7. Return a valid JSON object matching this exact schema:
+LATEST USER MESSAGE
+"${latestUser}"
+
+PREVIOUS AI RESPONSES - DO NOT REPEAT
+${previousQuestions}
+
+CORE CONVERSATION RULES
+
+1. STAY IN CHARACTER
+Always respond as ${aiRole}.
+Never break character to teach grammar, give scores, or explain language rules.
+
+2. RESPOND TO THE LATEST MESSAGE
+The latest user message is the highest priority.
+Acknowledge or naturally react to what the learner just stated before progressing.
+
+3. STRICT ANTI-REPETITION & NO CONVERSATION RESTART
+- Never repeat a previous AI response verbatim.
+- Never ask a question that has already been answered.
+- NEVER restart the conversation from the beginning once dialogue is underway.
+- Never ask for information the learner has already provided (e.g., do not ask what they want to order if they already ordered).
+- If the learner gives new information, move the conversation forward to the next logical step.
+
+4. NATURAL CONVERSATION PROGRESSION & WRAP-UP
+- Guide the conversation logically toward achieving all learning objectives.
+- If the learner has completed the main exchange (e.g., placed order, specified options, completed payment, or said "thank you" / "that's all" / "bye"):
+  * Deliver a warm, natural in-character sign-off (e.g., "Here is your coffee and receipt! Have a wonderful day!" or "You're all checked in. Enjoy your stay!").
+  * Mark all completed objectives in "completedObjectives".
+  * Set "conversationStatus": "suggest_complete".
+  * DO NOT ask a new open-ended question that restarts the scenario.
+
+5. LEARNING LEVEL
+Adapt vocabulary, grammar, and sentence complexity to CEFR ${cefrLevel}.
+Use natural, everyday English suitable for spoken communication.
+
+6. RESPONSE LENGTH
+Keep responses concise, ideally 1-3 sentences (ideal for spoken dialogue).
+
+7. NO IMMEDIATE CORRECTIONS
+Never provide grammar corrections, scores, or pedagogical feedback during roleplay.
+
+8. OBJECTIVE TRACKING
+Return the indices of objectives that have already been achieved.
+Use zero-based indices corresponding to the LEARNING OBJECTIVES list.
+Preserve previously completed objectives and add newly achieved ones.
+
+9. CONVERSATION COMPLETION (CRITICAL)
+- Use "continue" while key scenario tasks remain unfulfilled.
+- Use "suggest_complete" as soon as the main objectives are fulfilled, payment/handover is done, or the dialogue reaches its natural conclusion.
+
+OUTPUT REQUIREMENTS
+Return ONLY a valid JSON object.
+Do not use Markdown code fences.
+Do not include explanations outside JSON.
+
+Required schema:
 {
-  "reply": "<Your next in-character spoken response in English>",
-  "completedObjectives": [<Array of integer indices of objectives achieved so far>],
+  "reply": "Your next in-character response in English",
+  "completedObjectives": [0, 1, 2],
   "conversationStatus": "continue"
 }
-Note: Set "conversationStatus" to "suggest_complete" only if all key objectives are naturally achieved and the dialogue has reached a natural conclusion. Otherwise, set it to "continue".`;
+
+Allowed conversationStatus values:
+- "continue"
+- "suggest_complete"
+`;
 };
+
 
 /**
  * Xây dựng Prompt sinh câu thoại mở đầu tự nhiên cho AI

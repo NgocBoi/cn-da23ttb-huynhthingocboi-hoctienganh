@@ -1,12 +1,48 @@
 import React, { useState } from 'react';
-import { X, Volume2, Sparkles, Target, Users, History, Mic, ArrowRight, CheckCircle2 } from 'lucide-react';
+import {
+  X,
+  Volume2,
+  Target,
+  Users,
+  BookOpen,
+  Mic,
+  ArrowRight,
+  CheckCircle2
+} from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 
-export default function ScenarioPreviewModal({ scenario, isOpen, onClose, onStartPractice, historyStats }) {
+export default function ScenarioPreviewModal({
+  scenario,
+  isOpen = true,
+  onClose,
+  onStartPractice
+}) {
   const { language } = useLanguage();
+  const isEnMode = language === 'en';
+
   const [playingWord, setPlayingWord] = useState(null);
 
-  if (!isOpen || !scenario) return null;
+  if (!scenario || isOpen === false) return null;
+
+  // Xử lý hiển thị mục tiêu theo ngôn ngữ: 
+  // - English mode: "Greet the barista politely"
+  // - Vietnamese mode: "Chào hỏi nhân viên lịch sự"
+  const formatObjective = (obj, isEn) => {
+    if (!obj) return '';
+    if (typeof obj === 'object') {
+      return isEn ? (obj.en || obj.text || '') : (obj.vi || obj.text || obj.en || '');
+    }
+    if (typeof obj === 'string') {
+      const match = obj.match(/^(.*?)\s*\((.*?)\)\s*$/);
+      if (match) {
+        const enPart = match[1].trim();
+        const viPart = match[2].trim();
+        return isEn ? enPart : (viPart || enPart);
+      }
+      return obj;
+    }
+    return String(obj);
+  };
 
   // Phát âm từ vựng bằng Web Speech Synthesis
   const handlePronounce = (text, wordId) => {
@@ -21,41 +57,55 @@ export default function ScenarioPreviewModal({ scenario, isOpen, onClose, onStar
     window.speechSynthesis.speak(utterance);
   };
 
-  const cefrColors = {
-    A1: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-800',
-    A2: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/80 dark:text-sky-300 dark:border-sky-800',
-    B1: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/80 dark:text-indigo-300 dark:border-indigo-800',
-    B2: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-800',
-    C1: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-800',
+  // Chuẩn hóa tên danh mục theo ngôn ngữ
+  const categoryLabelMap = {
+    'Daily Life': isEnMode ? 'Daily Life' : 'Đời sống',
+    Travel: isEnMode ? 'Travel' : 'Du lịch',
+    Work: isEnMode ? 'Work' : 'Công việc'
   };
 
+  const categoryName =
+    categoryLabelMap[scenario.category] ||
+    scenario.category ||
+    (isEnMode ? 'Conversation' : 'Giao tiếp');
+
+  // Màu sắc badge CEFR đồng bộ với hệ thống
+  const cefrBadgeStyles = {
+    A1: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+    A2: 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30',
+    B1: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
+    B2: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30',
+    C1: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30',
+    C2: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30'
+  };
+
+  const currentCefrStyle = cefrBadgeStyles[scenario.cefrLevel] || cefrBadgeStyles.A1;
+
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-      <div className="relative w-full max-w-2xl bg-white dark:bg-gray-800 rounded-3xl shadow-2xl border border-gray-100 dark:border-gray-700 overflow-hidden transform transition-all my-8 max-h-[90vh] flex flex-col">
-        {/* Header Modal */}
-        <div className="p-6 pb-4 border-b border-gray-100 dark:border-gray-700 flex items-start justify-between gap-4 sticky top-0 bg-white dark:bg-gray-800 z-10">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+      <div className="relative w-full max-w-2xl bg-white dark:bg-gray-800 rounded-3xl shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden transform transition-all my-8 max-h-[90vh] flex flex-col">
+        {/* 1. HEADER MODAL */}
+        <div className="p-6 pb-4 border-b border-gray-100 dark:border-gray-700/80 flex items-start justify-between gap-4 sticky top-0 bg-white/95 dark:bg-gray-800/95 backdrop-blur-md z-10">
           <div className="flex items-start space-x-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary-50 to-primary-100/80 dark:from-primary-950 dark:to-gray-800 flex items-center justify-center text-2xl shadow-inner shrink-0">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800/60 flex items-center justify-center text-2xl shadow-inner shrink-0">
               {scenario.icon || '💬'}
             </div>
             <div>
               <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                 <span
-                  className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${
-                    cefrColors[scenario.cefrLevel] || cefrColors.A1
-                  }`}
+                  className={`px-2.5 py-0.5 rounded-xl text-xs font-black border ${currentCefrStyle}`}
                 >
-                  {scenario.cefrLevel}
+                  {scenario.cefrLevel || 'A1'}
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
-                  {scenario.category}
+                <span className="px-2.5 py-0.5 rounded-xl text-xs font-bold bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">
+                  {categoryName}
                 </span>
               </div>
               <h2 className="text-xl font-extrabold text-gray-900 dark:text-white mt-1.5 leading-snug">
                 {scenario.title}
               </h2>
-              {scenario.titleVi && (
-                <p className="text-xs text-gray-500 dark:text-gray-400 font-medium">
+              {scenario.titleVi && !isEnMode && (
+                <p className="text-xs text-gray-500 dark:text-gray-400 font-medium mt-0.5">
                   {scenario.titleVi}
                 </p>
               )}
@@ -64,45 +114,44 @@ export default function ScenarioPreviewModal({ scenario, isOpen, onClose, onStar
 
           <button
             onClick={onClose}
-            className="p-2 rounded-2xl text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition"
+            className="p-2 rounded-xl text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition"
+            title={isEnMode ? 'Close' : 'Đóng cửa sổ'}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Body Modal (Scrollable) */}
+        {/* 2. BODY MODAL (CUỘN NỘI DUNG) */}
         <div className="p-6 space-y-6 overflow-y-auto">
-          {/* Section 1: Bối cảnh tình huống */}
+          {/* Bối cảnh tình huống: Không cần bản dịch */}
           <div className="space-y-2">
-            <h4 className="text-xs font-extrabold uppercase tracking-wider text-gray-400 dark:text-gray-500">
-              Bối cảnh giao tiếp
+            <h4 className="text-[11px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400">
+              {isEnMode ? 'Scenario Context' : 'Bối cảnh giao tiếp'}
             </h4>
-            <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-750/70 border border-gray-100 dark:border-gray-700/80 text-sm text-gray-700 dark:text-gray-200 leading-relaxed">
-              <p className="font-medium">{scenario.contextDescription}</p>
-              {scenario.contextDescriptionVi && (
-                <p className="mt-2 pt-2 border-t border-gray-200/70 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-400 italic">
-                  💡 {scenario.contextDescriptionVi}
-                </p>
-              )}
+
+            <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200/80 dark:border-gray-700 text-sm leading-relaxed">
+              <p className="font-semibold text-gray-900 dark:text-gray-100">
+                {scenario.contextDescription}
+              </p>
             </div>
           </div>
 
-          {/* Section 2: Vai trò hai bên */}
+          {/* Phân vai đàm thoại hai bên */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-4 rounded-2xl bg-primary-50/50 dark:bg-primary-950/40 border border-primary-100 dark:border-primary-900/40">
+            <div className="p-4 rounded-2xl bg-primary-50/70 dark:bg-primary-950/40 border border-primary-200/80 dark:border-primary-800/50">
               <div className="flex items-center space-x-2 text-primary-700 dark:text-primary-300 text-xs font-bold mb-1">
                 <Users className="w-4 h-4" />
-                <span>Vai trò AI (Đối tác giao tiếp)</span>
+                <span>{isEnMode ? 'AI Partner Role' : 'Vai trò của AI'}</span>
               </div>
               <p className="font-extrabold text-sm text-gray-900 dark:text-white">
                 {scenario.aiRole}
               </p>
             </div>
 
-            <div className="p-4 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900/40">
+            <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/50">
               <div className="flex items-center space-x-2 text-emerald-700 dark:text-emerald-300 text-xs font-bold mb-1">
                 <Users className="w-4 h-4" />
-                <span>Vai trò của bạn (Người học)</span>
+                <span>{isEnMode ? 'Your Role' : 'Vai trò của bạn'}</span>
               </div>
               <p className="font-extrabold text-sm text-gray-900 dark:text-white">
                 {scenario.userRole}
@@ -110,109 +159,108 @@ export default function ScenarioPreviewModal({ scenario, isOpen, onClose, onStar
             </div>
           </div>
 
-          {/* Section 3: Mục tiêu buổi luyện tập */}
+          {/* Mục tiêu giao tiếp cần đạt */}
           {scenario.objectives && scenario.objectives.length > 0 && (
             <div className="space-y-2.5">
-              <h4 className="text-xs font-extrabold uppercase tracking-wider text-gray-400 dark:text-gray-500 flex items-center space-x-1.5">
-                <Target className="w-4 h-4 text-primary-500" />
-                <span>Mục tiêu bạn cần hoàn thành</span>
+              <h4 className="text-[11px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400 flex items-center space-x-1.5">
+                <Target className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>{isEnMode ? 'Conversation Objectives' : 'Mục tiêu cần hoàn thành'}</span>
               </h4>
-              <ul className="space-y-2">
-                {scenario.objectives.map((obj, idx) => (
-                  <li
-                    key={idx}
-                    className="flex items-start space-x-2.5 text-xs text-gray-700 dark:text-gray-300"
-                  >
-                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                    <span>{obj}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {/* Section 4: 5 Từ vựng / Mẫu câu gợi ý */}
-          {scenario.sampleVocabularies && scenario.sampleVocabularies.length > 0 && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-extrabold uppercase tracking-wider text-gray-400 dark:text-gray-500 flex items-center space-x-1.5">
-                  <Sparkles className="w-4 h-4 text-amber-500" />
-                  <span>5 Từ vựng & Mẫu câu trọng tâm</span>
-                </h4>
-                <span className="text-[11px] text-gray-400">Nhấn loa để nghe phát âm</span>
-              </div>
-
               <div className="space-y-2">
-                {scenario.sampleVocabularies.map((item, idx) => (
+                {scenario.objectives.map((obj, idx) => (
                   <div
                     key={idx}
-                    className="p-3 rounded-2xl bg-gray-50 dark:bg-gray-750 border border-gray-100 dark:border-gray-700/80 flex items-start justify-between gap-3"
+                    className="p-3 rounded-xl bg-gray-50 dark:bg-gray-900/40 border border-gray-200/70 dark:border-gray-700/70 flex items-start space-x-2.5 text-xs text-gray-800 dark:text-gray-200"
                   >
-                    <div className="space-y-1 flex-1">
-                      <div className="flex items-center space-x-2 flex-wrap">
-                        <span className="font-extrabold text-sm text-gray-900 dark:text-white">
-                          {item.wordOrPhrase}
-                        </span>
-                        {item.phonetic && (
-                          <span className="text-xs font-mono text-gray-400 dark:text-gray-500">
-                            {item.phonetic}
-                          </span>
-                        )}
-                        <span className="text-xs text-primary-600 dark:text-primary-400 font-medium">
-                          • {item.meaning}
-                        </span>
-                      </div>
-                      {item.exampleSentence && (
-                        <p className="text-xs text-gray-600 dark:text-gray-300 italic">
-                          "{item.exampleSentence}"
-                        </p>
-                      )}
-                    </div>
-
-                    <button
-                      onClick={() => handlePronounce(item.wordOrPhrase, idx)}
-                      className={`p-2 rounded-xl transition shrink-0 ${
-                        playingWord === idx
-                          ? 'bg-primary-600 text-white'
-                          : 'bg-white dark:bg-gray-700 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 shadow-sm'
-                      }`}
-                      title="Phát âm từ này"
-                    >
-                      <Volume2 className="w-4 h-4" />
-                    </button>
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed font-medium">
+                      {formatObjective(obj, isEnMode)}
+                    </span>
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          {/* Section 5: Lịch sử đã luyện tình huống này */}
-          <div className="p-4 rounded-2xl bg-gray-50/70 dark:bg-gray-750/50 border border-gray-100 dark:border-gray-700 flex items-center justify-between text-xs">
-            <div className="flex items-center space-x-2 text-gray-600 dark:text-gray-400">
-              <History className="w-4 h-4 text-gray-400" />
-              <span>
-                {historyStats?.count
-                  ? `Đã luyện ${historyStats.count} lần • Điểm cao nhất: ${historyStats.maxScore || 85}/100`
-                  : 'Chưa có lượt luyện tập nào. Bạn đã sẵn sàng bắt đầu cuộc trò chuyện?'}
-              </span>
+          {/* Từ vựng & Mẫu câu trọng tâm (Không cần nút translate ở English mode) */}
+          {scenario.sampleVocabularies && scenario.sampleVocabularies.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-[11px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400 flex items-center space-x-1.5">
+                  <BookOpen className="w-4 h-4 text-primary-600 dark:text-primary-400" />
+                  <span>
+                    {isEnMode ? 'Sample Vocabularies & Phrases' : 'Từ vựng & Mẫu câu gợi ý'}
+                  </span>
+                </h4>
+
+               
+              </div>
+
+              <div className="space-y-2">
+                {scenario.sampleVocabularies.map((item, idx) => {
+                  return (
+                    <div
+                      key={idx}
+                      className="p-3.5 rounded-2xl bg-gray-50 dark:bg-gray-900/40 border border-gray-200/80 dark:border-gray-700/80 flex items-start justify-between gap-3"
+                    >
+                      <div className="space-y-1 flex-1">
+                        <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                          <span className="font-extrabold text-sm text-gray-900 dark:text-white">
+                            {item.wordOrPhrase}
+                          </span>
+                          {item.phonetic && (
+                            <span className="text-xs font-mono text-gray-500 dark:text-gray-400">
+                              {item.phonetic}
+                            </span>
+                          )}
+                          {!isEnMode && item.meaning && (
+                            <span className="text-xs text-primary-600 dark:text-primary-400 font-bold">
+                              • {item.meaning}
+                            </span>
+                          )}
+                        </div>
+                        {item.exampleSentence && (
+                          <p className="text-xs text-gray-600 dark:text-gray-300 italic">
+                            "{item.exampleSentence}"
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center space-x-1.5 shrink-0">
+                        <button
+                          onClick={() => handlePronounce(item.wordOrPhrase, idx)}
+                          className={`p-2 rounded-xl transition shrink-0 ${
+                            playingWord === idx
+                              ? 'bg-primary-600 text-white shadow-sm'
+                              : 'bg-white dark:bg-gray-800 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 border border-gray-200 dark:border-gray-700 shadow-xs'
+                          }`}
+                          title={isEnMode ? 'Listen pronunciation' : 'Nghe phát âm từ này'}
+                        >
+                          <Volume2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Footer Actions CTA */}
-        <div className="p-6 pt-4 border-t border-gray-100 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/80 flex items-center justify-end space-x-3 sticky bottom-0">
+        {/* 3. FOOTER ACTIONS */}
+        <div className="p-5 border-t border-gray-100 dark:border-gray-700/80 bg-gray-50/90 dark:bg-gray-850/90 backdrop-blur-md flex items-center justify-end space-x-3 sticky bottom-0 z-10">
           <button
             onClick={onClose}
-            className="px-5 py-2.5 rounded-2xl text-xs font-bold text-gray-600 dark:text-gray-300 hover:bg-gray-200/60 dark:hover:bg-gray-700 transition"
+            className="px-5 py-2.5 rounded-xl text-xs font-bold text-gray-600 dark:text-gray-300 hover:bg-gray-200/60 dark:hover:bg-gray-700 transition"
           >
-            Đóng
+            {isEnMode ? 'Close' : 'Đóng'}
           </button>
           <button
             onClick={() => onStartPractice(scenario)}
-            className="px-6 py-2.5 rounded-2xl bg-gradient-to-r from-primary-600 to-emerald-600 hover:from-primary-700 hover:to-emerald-700 text-white font-extrabold text-xs shadow-lg shadow-primary-600/30 transition flex items-center space-x-2"
+            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-primary-600 to-emerald-600 hover:from-primary-700 hover:to-emerald-700 text-white font-extrabold text-xs shadow-md shadow-primary-600/20 transition flex items-center space-x-2"
           >
             <Mic className="w-4 h-4" />
-            <span>🎙️ Bắt đầu luyện nói ngay</span>
+            <span>{isEnMode ? 'Start Speaking Now' : 'Bắt đầu luyện nói ngay'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
@@ -220,4 +268,3 @@ export default function ScenarioPreviewModal({ scenario, isOpen, onClose, onStar
     </div>
   );
 }
-
