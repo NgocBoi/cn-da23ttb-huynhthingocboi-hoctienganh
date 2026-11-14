@@ -45,9 +45,17 @@ const buildContextualFallbackReply = ({ scenario, messages = [], newUserMessage 
     messages.filter((m) => m.sender === 'ai').map((m) => (m.content || '').trim().toLowerCase())
   );
   const textLower = (newUserMessage || '').toLowerCase();
-  const titleLower = (scenario?.title || '').toLowerCase();
+  const titleLower = [scenario?.title, scenario?.aiRole, scenario?.slug]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
   const objectives = Array.isArray(scenario?.objectives) ? scenario.objectives : [];
-  const completedObjectives = objectives.slice(0, Math.min(objectives.length, userTurnCount));
+  const isFinalWrapUpTurn = userTurnCount >= 4;
+  // Chỉ đánh dấu hoàn thành toàn bộ mục tiêu khi đã đến lượt kết thúc hội thoại
+  const completedCount = isFinalWrapUpTurn
+    ? objectives.length
+    : Math.min(Math.max(0, objectives.length - 1), userTurnCount);
+  const completedObjectives = Array.from({ length: completedCount }, (_, i) => i);
 
   // Kịch bản theo từng chủ đề phổ biến
   let candidates = [];
@@ -73,7 +81,7 @@ const buildContextualFallbackReply = ({ scenario, messages = [], newUserMessage 
       "Would you prefer a window seat or an aisle seat for your flight today?",
       "Here is your boarding pass! Your flight boards at Gate B12 in 45 minutes. Have a safe flight!"
     ];
-  } else if (titleLower.includes('interview') || titleLower.includes('job')) {
+  } else if (titleLower.includes('interview') || titleLower.includes('job') || titleLower.includes('hiring')) {
     candidates = [
       "Thank you for sharing that! Could you tell me about a challenging project you worked on and how you handled it?",
       "That's impressive. What would you say are your greatest strengths when working in a team?",
@@ -148,16 +156,29 @@ export const generateNextTurn = async ({
     });
 
     const result = await model.generateContent(prompt);
-    const responseText = result.response.text();
-    const parsed = JSON.parse(responseText);
+    const rawText = result.response.text();
+    const cleanedJson = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+    const parsed = JSON.parse(cleanedJson);
+
+    let safeCompletedObjectives = fallbackReply.completedObjectives;
+    if (Array.isArray(parsed.completedObjectives)) {
+      safeCompletedObjectives = parsed.completedObjectives
+        .map((x) => (typeof x === 'number' ? x : parseInt(x, 10)))
+        .filter((n) => typeof n === 'number' && !isNaN(n));
+    }
+
+    const finalReply = parsed.reply && parsed.reply.trim() ? parsed.reply.trim() : fallbackReply.reply;
+    // Không bao giờ tự động gợi ý kết thúc nếu câu thoại của AI đang kết thúc bằng dấu hỏi (?) chờ người học trả lời
+    const aiIsAskingQuestion = finalReply.trim().endsWith('?');
+    const conversationStatus =
+      parsed.conversationStatus === 'suggest_complete' && !aiIsAskingQuestion
+        ? 'suggest_complete'
+        : 'continue';
 
     return {
-      reply: parsed.reply && parsed.reply.trim() ? parsed.reply.trim() : fallbackReply.reply,
-      completedObjectives: Array.isArray(parsed.completedObjectives)
-        ? parsed.completedObjectives
-        : fallbackReply.completedObjectives,
-      conversationStatus:
-        parsed.conversationStatus === 'suggest_complete' ? 'suggest_complete' : 'continue'
+      reply: finalReply,
+      completedObjectives: safeCompletedObjectives,
+      conversationStatus
     };
   } catch (error) {
     console.warn('[aiConversationService] Lỗi tạo lượt hội thoại AI (dùng fallback theo ngữ cảnh):', error.message);

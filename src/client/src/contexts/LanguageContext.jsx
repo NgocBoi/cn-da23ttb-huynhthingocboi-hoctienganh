@@ -11,10 +11,15 @@ const LanguageContext = createContext(null);
 
 export const LanguageProvider = ({ children }) => {
   const [language, setLanguage] = useState(() => {
-    return localStorage.getItem('speaking_ai_lang') || 'vi';
+    return (
+      localStorage.getItem('line_lang') ||
+      localStorage.getItem('speaking_ai_lang') ||
+      'vi'
+    );
   });
 
   useEffect(() => {
+    localStorage.setItem('line_lang', language);
     localStorage.setItem('speaking_ai_lang', language);
     document.documentElement.lang = language;
   }, [language]);
@@ -28,6 +33,8 @@ export const LanguageProvider = ({ children }) => {
       setLanguage(lang);
     }
   };
+
+  const isEnMode = language === 'en';
 
   /**
    * Helper dịch đa ngôn ngữ theo đường dẫn key (ví dụ: t('nav.dashboard'))
@@ -57,7 +64,15 @@ export const LanguageProvider = ({ children }) => {
   };
 
   return (
-    <LanguageContext.Provider value={{ language, toggleLanguage, changeLanguage, t }}>
+    <LanguageContext.Provider
+      value={{
+        language,
+        isEnMode,
+        toggleLanguage,
+        changeLanguage,
+        t
+      }}
+    >
       {children}
     </LanguageContext.Provider>
   );
@@ -70,4 +85,3 @@ export const useLanguage = () => {
   }
   return context;
 };
-

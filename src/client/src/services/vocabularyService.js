@@ -25,3 +25,8 @@ export const getDailyReviewApi = async (limit = 10) => {
   return response.data;
 };
 
+export const deductHintXpApi = async (vocabularyId) => {
+  const response = await api.post('/vocabularies/hint-penalty', { vocabularyId });
+  return response.data;
+};
+

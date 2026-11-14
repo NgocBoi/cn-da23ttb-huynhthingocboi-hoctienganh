@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -11,7 +11,8 @@ import {
   BarChart3,
   Sparkles,
   Volume2,
-  Languages
+  Languages,
+  Trophy
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -20,6 +21,7 @@ import { startSessionApi } from '../services/sessionService';
 import { DEFAULT_SCENARIOS } from '../utils/defaultScenarios';
 import ScenarioCard from '../components/scenarios/ScenarioCard';
 import ScenarioPreviewModal from '../components/scenarios/ScenarioPreviewModal';
+import ConversationPreparingOverlay from '../components/chat/ConversationPreparingOverlay';
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -30,6 +32,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [dashboardData, setDashboardData] = useState(null);
   const [previewScenario, setPreviewScenario] = useState(null);
+  const [preparingScenario, setPreparingScenario] = useState(null);
   const [startingHero, setStartingHero] = useState(false);
   const [showHeroVi, setShowHeroVi] = useState(false);
 
@@ -58,14 +61,14 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Chuẩn bị dữ liệu Hero Lesson (ưu tiên phiên thực tế từ DB, fallback sang kịch bản đầu tiên)
+  // Chuẩn bị dữ liệu Hero Lesson (ưu tiên phiên dở dang từ DB, nếu không có thì đề xuất bài mới)
   const defaultHeroScenario = DEFAULT_SCENARIOS[0];
   const heroLesson = dashboardData?.heroLesson || {
     sessionId: null,
-    status: 'in_progress',
-    completedSteps: 1,
+    status: 'recommended',
+    completedSteps: 0,
     totalSteps: defaultHeroScenario?.objectives?.length || 5,
-    progressPercent: 20,
+    progressPercent: 0,
     scenario: defaultHeroScenario
   };
 
@@ -129,16 +132,27 @@ export default function DashboardPage() {
   // Xử lý nhấn vào bài học trên Hero Card
   const handleHeroAction = async () => {
     if (heroLesson.sessionId && heroLesson.status === 'in_progress') {
+      setPreparingScenario(heroScenario);
       navigate(`/sessions/${heroLesson.sessionId}/chat`);
       return;
     }
     await handleStartPractice(heroScenario);
   };
 
+  const isCancelledRef = useRef(false);
+
+  const handleCancelPreparing = () => {
+    isCancelledRef.current = true;
+    setStartingHero(false);
+    setPreparingScenario(null);
+  };
+
   // Bắt đầu luyện tập từ Modal hoặc nút
   const handleStartPractice = async (scenario) => {
+    isCancelledRef.current = false;
     try {
       setStartingHero(true);
+      setPreparingScenario(scenario);
       setPreviewScenario(null);
       const isMongoId = scenario._id && /^[0-9a-fA-F]{24}$/.test(String(scenario._id));
       const scenarioTarget = isMongoId ? scenario._id : (scenario.slug || scenario._id);
@@ -147,6 +161,7 @@ export default function DashboardPage() {
         scenarioId: scenarioTarget,
         cefrLevel: scenario.cefrLevel
       });
+      if (isCancelledRef.current) return;
       const sessionId = res?.data?.session?._id;
       if (sessionId) {
         navigate(`/sessions/${sessionId}/chat`, { state: { scenario } });
@@ -154,9 +169,11 @@ export default function DashboardPage() {
         navigate(`/sessions/${scenario.slug || scenario._id || 'demo'}/chat`, { state: { scenario } });
       }
     } catch (err) {
+      if (isCancelledRef.current) return;
       navigate(`/sessions/${scenario.slug || scenario._id || 'demo'}/chat`, { state: { scenario } });
     } finally {
       setStartingHero(false);
+      setPreparingScenario(null);
     }
   };
 
@@ -184,7 +201,7 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="space-y-8 animate-fadeIn">
+    <div className="space-y-5 animate-fadeIn">
       {/* 1. TIÊU ĐỀ TRANG ĐỒNG BỘ HỆ THỐNG */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white tracking-tight">
@@ -219,21 +236,6 @@ export default function DashboardPage() {
                   {statusLabel}
                 </span>
               </div>
-
-              {isEnMode && heroScenario?.contextDescriptionVi && (
-                <button
-                  type="button"
-                  onClick={() => setShowHeroVi((prev) => !prev)}
-                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border flex items-center space-x-1 transition ${
-                    showHeroVi
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                      : 'bg-gray-50 dark:bg-gray-700/70 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:border-emerald-500'
-                  }`}
-                >
-                  <Languages className="w-3.5 h-3.5" />
-                  <span>{showHeroVi ? 'Hide translation' : 'Translate'}</span>
-                </button>
-              )}
             </div>
 
             {/* Tiêu đề & Mô tả tình huống */}
@@ -509,13 +511,45 @@ export default function DashboardPage() {
         </div>
       </section>
 
+      {/* BANNER BẢNG XẾP HẠNG NGƯỜI HỌC (LEADERBOARD) */}
+      <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-white shadow-md shadow-orange-500/15 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center space-x-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center shrink-0">
+            <Trophy className="w-6 h-6 text-amber-100 fill-amber-100" />
+          </div>
+          <div>
+            <div className="flex items-center space-x-2">
+              <h3 className="font-black text-sm sm:text-base">
+                {isEnMode ? 'Community Leaderboard' : 'Bảng Xếp Hạng Người Học'}
+              </h3>
+              <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-black uppercase">
+                {user?.xp || 0} XP
+              </span>
+            </div>
+            <p className="text-xs text-amber-100 mt-0.5">
+              {isEnMode
+                ? 'Check your rank among top learners and compete for higher leagues!'
+                : 'Xem thứ hạng của bạn trong cộng đồng luyện nói và bứt phá thăng hạng!'}
+            </p>
+          </div>
+        </div>
+
+        <Link
+          to="/leaderboard"
+          className="px-4 py-2 rounded-xl bg-white hover:bg-amber-50 text-gray-900 text-xs font-black shadow-xs transition flex items-center space-x-1.5 shrink-0 self-start sm:self-auto"
+        >
+          <span>{isEnMode ? 'View Leaderboard' : 'Xem Bảng Xếp Hạng'}</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </Link>
+      </div>
+
       {/* 4. CHỦ ĐỀ ĐỀ XUẤT TIẾP THEO (DÙNG CHUNG COMPONENT SCENARIOCARD CHUẨN HỆ THỐNG) */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2">
             <Compass className="w-5 h-5 text-primary-600 dark:text-primary-400" />
             <h2 className="text-lg font-extrabold text-gray-900 dark:text-white">
-              {isEnMode ? 'Recommended Next Scenarios' : 'Chủ đề đề xuất tiếp theo'}
+              {isEnMode ? 'Recommended' : 'Đề xuất'}
             </h2>
           </div>
 
@@ -544,7 +578,15 @@ export default function DashboardPage() {
         scenario={previewScenario}
         isOpen={Boolean(previewScenario)}
         onClose={() => setPreviewScenario(null)}
+        onStartPractice={handleStartPractice}
         onStart={handleStartPractice}
+      />
+
+      {/* OVERLAY CHUẨN BỊ PHÒNG HỘI THOẠI KHI CLICK START SPEAKING */}
+      <ConversationPreparingOverlay
+        isOpen={Boolean(preparingScenario)}
+        scenario={preparingScenario}
+        onCancel={handleCancelPreparing}
       />
     </div>
   );

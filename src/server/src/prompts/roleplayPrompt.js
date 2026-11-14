@@ -31,9 +31,11 @@ export const buildRoleplayPrompt = ({
         msg.content.trim()
     );
 
+  // Chỉ gửi 12 lượt gần nhất để giảm token -> phản hồi nhanh hơn
+  const recentHistory = validHistory.slice(-12);
   const historyFormatted =
-    validHistory.length > 0
-      ? validHistory
+    recentHistory.length > 0
+      ? recentHistory
           .map(
             (msg, i) =>
               `${i + 1}. ${msg.sender === 'user' ? userRole : aiRole}: "${msg.content}"`
@@ -82,8 +84,9 @@ ${previousQuestions}
 
 CORE CONVERSATION RULES
 
-1. STAY IN CHARACTER
-Always respond as ${aiRole}.
+1. STAY IN CHARACTER & ON SCENARIO
+Always respond as ${aiRole} within the scenario "${scenarioTitle}".
+Never switch to a different setting (e.g. do not talk like a barista or waiter unless that IS your role).
 Never break character to teach grammar, give scores, or explain language rules.
 
 2. RESPOND TO THE LATEST MESSAGE

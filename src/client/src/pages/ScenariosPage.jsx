@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Plus,
@@ -25,6 +25,7 @@ import ScenarioCard from '../components/scenarios/ScenarioCard';
 import ScenarioPreviewModal from '../components/scenarios/ScenarioPreviewModal';
 import CreateScenarioModal from '../components/scenarios/CreateScenarioModal';
 import ScenarioHistoryList from '../components/scenarios/ScenarioHistoryList';
+import ConversationPreparingOverlay from '../components/chat/ConversationPreparingOverlay';
 
 const ITEMS_PER_PAGE = 6; // Số kịch bản trên mỗi trang
 
@@ -63,6 +64,7 @@ export default function ScenariosPage() {
 
   // Modal states
   const [previewScenario, setPreviewScenario] = useState(null);
+  const [preparingScenario, setPreparingScenario] = useState(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   // 1. Tải danh mục tình huống từ API
@@ -194,9 +196,18 @@ export default function ScenariosPage() {
     return completedSet.size;
   }, [historyItems]);
 
+  const isCancelledRef = useRef(false);
+
+  const handleCancelPreparing = () => {
+    isCancelledRef.current = true;
+    setPreparingScenario(null);
+  };
+
   // Bắt đầu luyện nói
   const handleStartPractice = async (scenario) => {
+    isCancelledRef.current = false;
     try {
+      setPreparingScenario(scenario);
       setPreviewScenario(null);
       const isMongoId = scenario._id && /^[0-9a-fA-F]{24}$/.test(String(scenario._id));
       const scenarioTarget = isMongoId ? scenario._id : (scenario.slug || scenario._id);
@@ -205,6 +216,7 @@ export default function ScenariosPage() {
         scenarioId: scenarioTarget,
         cefrLevel: scenario.cefrLevel
       });
+      if (isCancelledRef.current) return;
       const sessionId = res?.data?.session?._id;
       if (sessionId) {
         navigate(`/sessions/${sessionId}/chat`, { state: { scenario } });
@@ -212,7 +224,10 @@ export default function ScenariosPage() {
         navigate(`/sessions/${scenario.slug || scenario._id || 'demo'}/chat`, { state: { scenario } });
       }
     } catch (err) {
+      if (isCancelledRef.current) return;
       navigate(`/sessions/${scenario.slug || scenario._id || 'demo'}/chat`, { state: { scenario } });
+    } finally {
+      setPreparingScenario(null);
     }
   };
 
@@ -276,8 +291,8 @@ export default function ScenariosPage() {
         </div>
       </div>
 
-      {/* 2. HÀNG BỘ LỌC ĐIỀU HƯỚNG CHUẨN THIẾT KẾ THAM KHẢO (KHÔNG BORDER) */}
-      <div className="flex flex-wrap items-center justify-between gap-4 py-1">
+      {/* 2. HÀNG BỘ LỌC ĐIỀU HƯỚNG CHUẨN THIẾT KẾ THAM KHẢO */}
+      <div className="bg-gray-100 dark:bg-gray-800/90 p-1 rounded-2xl flex flex-wrap items-center justify-between gap-4 py-1 border border-gray-200/70 dark:border-gray-750">
         {/* CỤM NÚT BÊN TRÁI: Tất cả | Đang học | Lịch sử */}
         <div className="flex items-center space-x-2.5">
           {/* Nút 1: Tất cả */}
@@ -519,6 +534,13 @@ export default function ScenariosPage() {
           onCreateScenario={handleCreateScenario}
         />
       )}
+
+      {/* Overlay chuẩn bị phòng hội thoại khi nhấn Bắt đầu luyện nói */}
+      <ConversationPreparingOverlay
+        isOpen={Boolean(preparingScenario)}
+        scenario={preparingScenario}
+        onCancel={handleCancelPreparing}
+      />
     </div>
   );
 }

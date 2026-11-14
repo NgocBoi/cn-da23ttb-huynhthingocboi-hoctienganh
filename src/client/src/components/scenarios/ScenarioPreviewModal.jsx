@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Volume2,
@@ -7,7 +7,8 @@ import {
   BookOpen,
   Mic,
   ArrowRight,
-  CheckCircle2
+  CheckCircle2,
+  Languages
 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 
@@ -15,12 +16,19 @@ export default function ScenarioPreviewModal({
   scenario,
   isOpen = true,
   onClose,
-  onStartPractice
+  onStartPractice,
+  onStart
 }) {
   const { language } = useLanguage();
   const isEnMode = language === 'en';
 
   const [playingWord, setPlayingWord] = useState(null);
+  const [showAlternateContext, setShowAlternateContext] = useState(false);
+  const startAction = onStartPractice || onStart;
+
+  useEffect(() => {
+    setShowAlternateContext(false);
+  }, [scenario?._id, scenario?.slug]);
 
   if (!scenario || isOpen === false) return null;
 
@@ -123,15 +131,23 @@ export default function ScenarioPreviewModal({
 
         {/* 2. BODY MODAL (CUỘN NỘI DUNG) */}
         <div className="p-6 space-y-6 overflow-y-auto">
-          {/* Bối cảnh tình huống: Không cần bản dịch */}
+          {/* Bối cảnh tình huống hiển thị chuẩn theo ngôn ngữ (VI mode: Tiếng Việt, EN mode: Tiếng Anh) */}
           <div className="space-y-2">
-            <h4 className="text-[11px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400">
-              {isEnMode ? 'Scenario Context' : 'Bối cảnh giao tiếp'}
-            </h4>
+            <div className="flex items-center justify-between">
+              <h4 className="text-[11px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                {isEnMode ? 'Scenario Context' : 'Bối cảnh giao tiếp'}
+              </h4>
+            </div>
 
             <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200/80 dark:border-gray-700 text-sm leading-relaxed">
               <p className="font-semibold text-gray-900 dark:text-gray-100">
-                {scenario.contextDescription}
+                {isEnMode
+                  ? (showAlternateContext
+                      ? scenario.contextDescriptionVi || scenario.contextDescription
+                      : scenario.contextDescription || scenario.contextDescriptionVi)
+                  : (showAlternateContext
+                      ? scenario.contextDescription || scenario.contextDescriptionVi
+                      : scenario.contextDescriptionVi || scenario.contextDescription)}
               </p>
             </div>
           </div>
@@ -256,7 +272,7 @@ export default function ScenarioPreviewModal({
             {isEnMode ? 'Close' : 'Đóng'}
           </button>
           <button
-            onClick={() => onStartPractice(scenario)}
+            onClick={() => startAction && startAction(scenario)}
             className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-primary-600 to-emerald-600 hover:from-primary-700 hover:to-emerald-700 text-white font-extrabold text-xs shadow-md shadow-primary-600/20 transition flex items-center space-x-2"
           >
             <Mic className="w-4 h-4" />

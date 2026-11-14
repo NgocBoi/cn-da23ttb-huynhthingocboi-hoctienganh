@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { Flame, Zap, Moon, Sun, Globe, LogOut, User, ChevronDown } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -9,7 +10,7 @@ import api from '../../services/api';
 export default function HeaderBar() {
   const { user, logout, updateUser } = useAuth();
   const { theme, isDark, toggleTheme } = useTheme();
-  const { language, toggleLanguage, t } = useLanguage();
+  const { language, toggleLanguage, changeLanguage, isEnMode, t } = useLanguage();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -38,10 +39,10 @@ export default function HeaderBar() {
     }
   };
 
-  // Xử lý đổi ngôn ngữ & đồng bộ lên backend
-  const handleToggleLanguage = async () => {
-    const nextLang = language === 'vi' ? 'en' : 'vi';
-    toggleLanguage();
+  // Xử lý đặt ngôn ngữ & đồng bộ lên backend
+  const handleSetLanguage = async (nextLang) => {
+    if (nextLang === language) return;
+    changeLanguage(nextLang);
     try {
       await api.put('/users/preferences', { language: nextLang });
       updateUser({ preferences: { ...user?.preferences, language: nextLang } });
@@ -50,16 +51,21 @@ export default function HeaderBar() {
     }
   };
 
+  const handleToggleLanguage = () => {
+    const nextLang = language === 'vi' ? 'en' : 'vi';
+    handleSetLanguage(nextLang);
+  };
+
   return (
     <>
       <header className="h-16 px-4 sm:px-8 border-b border-gray-200/80 dark:border-gray-800 bg-white/90 dark:bg-gray-900/90 backdrop-blur-md sticky top-0 z-20 flex items-center justify-between transition-colors">
         {/* Left: Mobile Brand */}
         <div className="flex md:hidden items-center space-x-2">
           <div className="w-8 h-8 rounded-xl bg-primary-600 flex items-center justify-center text-white font-black text-sm">
-            S
+            L
           </div>
           <span className="font-black text-lg bg-gradient-to-r from-primary-600 to-emerald-500 bg-clip-text text-transparent">
-            SpeakingAI
+            LinE
           </span>
         </div>
 
@@ -77,26 +83,44 @@ export default function HeaderBar() {
             </span>
           </div>
 
-          {/* Điểm kinh nghiệm (XP) */}
-          <div
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/60 dark:border-amber-800/40 text-amber-600 dark:text-amber-400 font-bold text-xs shadow-xs"
-            title={`${user?.xp ?? 0} XP`}
+          {/* Điểm kinh nghiệm (XP) - Click mở Bảng xếp hạng */}
+          <Link
+            to="/leaderboard"
+            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/60 dark:border-amber-800/40 hover:border-amber-400 text-amber-600 dark:text-amber-400 font-bold text-xs shadow-xs transition hover:scale-105"
+            title={language === 'en' ? `${user?.xp ?? 0} XP • View Leaderboard` : `${user?.xp ?? 0} XP • Xem Bảng xếp hạng`}
           >
             <Zap className="w-4 h-4 text-amber-500 fill-amber-500" />
             <span>{user?.xp ?? 0}</span>
             <span className="hidden sm:inline font-medium">XP</span>
-          </div>
+          </Link>
 
-          {/* Nút chuyển đổi nhanh Ngôn ngữ VI | EN trực quan trên thanh tiêu đề */}
-          <button
-            type="button"
-            onClick={handleToggleLanguage}
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs font-black text-gray-700 dark:text-gray-200 hover:border-emerald-500 dark:hover:border-emerald-400 hover:text-emerald-600 transition shadow-xs"
-            title={language === 'vi' ? 'Chuyển sang English' : 'Switch to Vietnamese'}
-          >
-            <Globe className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>{language === 'vi' ? 'EN' : 'VI'}</span>
-          </button>
+          {/* Cụm chuyển đổi Ngôn ngữ [ VI | EN ] trực quan, hiển thị rõ ràng ngôn ngữ đang kích hoạt */}
+          <div className="flex items-center p-0.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 shadow-xs">
+            <button
+              type="button"
+              onClick={() => handleSetLanguage('vi')}
+              className={`px-2 sm:px-2.5 py-1 rounded-lg text-xs font-black transition-all ${
+                language === 'vi'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
+              }`}
+              title="Tiếng Việt (Bấm để chọn)"
+            >
+              VI
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetLanguage('en')}
+              className={`px-2 sm:px-2.5 py-1 rounded-lg text-xs font-black transition-all ${
+                language === 'en'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
+              }`}
+              title="English (Click to select)"
+            >
+              EN
+            </button>
+          </div>
 
           {/* Avatar Menu Thả Xuống */}
           <div className="relative" ref={dropdownRef}>

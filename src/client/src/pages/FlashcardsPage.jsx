@@ -13,14 +13,18 @@ import {
   HelpCircle,
   Edit3,
   Headphones,
-  ArrowRight
+  ArrowRight,
+  Shuffle,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import {
   getDailyReviewApi,
   getVocabulariesApi,
-  updateVocabularyStatusApi
+  updateVocabularyStatusApi,
+  deductHintXpApi
 } from '../services/vocabularyService';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
 
@@ -66,6 +70,10 @@ export default function FlashcardsPage() {
   const [answerFeedback, setAnswerFeedback] = useState(null); // 'correct' | 'wrong' | null
   const [isCompleted, setIsCompleted] = useState(false);
 
+  // Quản lý các thẻ đã mở khóa xem gợi ý nhanh (bị trừ 7 điểm XP)
+  const [unlockedHintCardIds, setUnlockedHintCardIds] = useState(new Set());
+  const [isUnlockingHint, setIsUnlockingHint] = useState(false);
+
   // Thống kê kết quả phiên
   const [masteredCount, setMasteredCount] = useState(0);
   const [learningCount, setLearningCount] = useState(0);
@@ -79,6 +87,7 @@ export default function FlashcardsPage() {
     setSelectedOption(null);
     setClozeInput('');
     setAnswerFeedback(null);
+    setUnlockedHintCardIds(new Set());
     setMasteredCount(0);
     setLearningCount(0);
     setSessionXpEarned(0);
@@ -240,6 +249,84 @@ export default function FlashcardsPage() {
     }
   };
 
+  // Điều hướng lùi lại thẻ trước đó (Pre)
+  const handlePrev = () => {
+    if (currentIndex > 0) {
+      setCurrentIndex((prev) => prev - 1);
+      setIsFlipped(false);
+      setSelectedOption(null);
+      setClozeInput('');
+      setAnswerFeedback(null);
+    }
+  };
+
+  // Điều hướng sang thẻ tiếp theo (Next)
+  const handleNext = () => {
+    if (currentIndex + 1 < cards.length) {
+      setCurrentIndex((prev) => prev + 1);
+      setIsFlipped(false);
+      setSelectedOption(null);
+      setClozeInput('');
+      setAnswerFeedback(null);
+    } else {
+      setIsCompleted(true);
+    }
+  };
+
+  // Xáo trộn thứ tự các thẻ trong phiên (Shuffle)
+  const handleShuffle = () => {
+    setCards((prev) => {
+      const shuffled = [...prev];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+      return shuffled;
+    });
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    setSelectedOption(null);
+    setClozeInput('');
+    setAnswerFeedback(null);
+    setUnlockedHintCardIds(new Set());
+  };
+
+  // Mở khóa xem 3 từ gợi ý nhanh trong bài tập điền từ ngữ cảnh (bị trừ 7 điểm XP)
+  const handleUnlockHint = async () => {
+    if (!currentCard || unlockedHintCardIds.has(currentCard._id) || isUnlockingHint) return;
+
+    const currentXp = user?.xp || 0;
+    const confirmMessage = isEnMode
+      ? `Unlocking 3 quick hint words will deduct 7 XP (Your XP: ${currentXp}). Do you want to proceed?`
+      : `Mở 3 từ gợi ý nhanh sẽ bị trừ 7 điểm XP (Số điểm hiện có: ${currentXp} XP). Bạn có muốn mở gợi ý không?`;
+
+    if (!window.confirm(confirmMessage)) {
+      return;
+    }
+
+    setIsUnlockingHint(true);
+    try {
+      const res = await deductHintXpApi(currentCard._id);
+      const remaining = res?.data?.remainingXp ?? Math.max(0, currentXp - 7);
+
+      if (updateUser && user) {
+        updateUser({ xp: remaining });
+      }
+      setSessionXpEarned((prev) => prev - 7);
+      setUnlockedHintCardIds((prev) => new Set([...prev, currentCard._id]));
+    } catch (err) {
+      console.warn('Không thể gọi API trừ XP gợi ý:', err.message);
+      // Fallback trừ cục bộ
+      if (updateUser && user) {
+        updateUser({ xp: Math.max(0, currentXp - 7) });
+      }
+      setSessionXpEarned((prev) => prev - 7);
+      setUnlockedHintCardIds((prev) => new Set([...prev, currentCard._id]));
+    } finally {
+      setIsUnlockingHint(false);
+    }
+  };
+
   // Kiểm tra đáp án trắc nghiệm (Multiple Choice / Listen)
   const handleSelectOption = (opt) => {
     if (answerFeedback) return;
@@ -394,11 +481,22 @@ export default function FlashcardsPage() {
 
   const progressPercent = Math.round(((currentIndex + 1) / cards.length) * 100);
 
+  // Trích xuất loại từ (partOfSpeech) và nghĩa tiếng Việt làm sạch cho mặt sau Flashcard
+  const currentPartOfSpeech =
+    currentCard?.partOfSpeech ||
+    currentCard?.meaning?.match(/^\(([a-zA-Z\s]+)\)/)?.[1] ||
+    (currentCard?.word?.includes(' ') ? 'phrase' : 'noun');
+
+  const currentCleanMeaning =
+    currentCard?.meaning?.replace(/^\([a-zA-Z\s]+\)\s*[-•:]?\s*/, '') ||
+    currentCard?.meaning ||
+    '';
+
   return (
     <div className="max-w-3xl mx-auto space-y-6 animate-fadeIn">
-      {/* 1. THANH TIẾN ĐỘ & CHỌN DẠNG BÀI TẬP */}
+      {/* 1. THANH TIẾN ĐỘ, XÁO TRỘN & CHỌN DẠNG BÀI TẬP */}
       <div className="rounded-3xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 p-4 sm:p-5 shadow-2xs space-y-4">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center justify-between gap-3 sm:gap-4 flex-wrap">
           <button
             type="button"
             onClick={() => navigate('/vocabularies')}
@@ -408,11 +506,21 @@ export default function FlashcardsPage() {
             <span>{isEnMode ? 'End Session' : 'Dừng phiên'}</span>
           </button>
 
-          <div className="flex-1 max-w-xs mx-auto space-y-1">
-            <div className="flex justify-between text-[11px] font-extrabold text-gray-600 dark:text-gray-300">
-              <span>{isEnMode ? 'Session Progress' : 'Tiến độ phiên ôn tập'}</span>
-              <span className="text-emerald-600 dark:text-emerald-400">
-                {currentIndex + 1} / {cards.length} {isEnMode ? 'words' : 'từ'}
+          {/* Tiến độ (Đã thuộc / Tổng số từ) & Thẻ hiện tại */}
+          <div className="flex-1 min-w-[200px] max-w-sm mx-auto space-y-1.5">
+            <div className="flex justify-between items-center text-[11px] font-extrabold text-gray-600 dark:text-gray-300">
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                <span>
+                  {isEnMode ? 'Mastered' : 'Đã thuộc'}:{' '}
+                  <strong className="text-emerald-600 dark:text-emerald-400">
+                    {masteredCount} / {cards.length}
+                  </strong>{' '}
+                  {isEnMode ? 'words' : 'từ'}
+                </span>
+              </span>
+              <span className="text-gray-500 dark:text-gray-400">
+                {isEnMode ? 'Card' : 'Thẻ'} {currentIndex + 1}/{cards.length}
               </span>
             </div>
             <div className="w-full h-2 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
@@ -423,13 +531,26 @@ export default function FlashcardsPage() {
             </div>
           </div>
 
-          <div className="text-xs font-extrabold text-amber-600 dark:text-amber-400 flex items-center space-x-1">
-            <Zap className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-            <span>+{sessionXpEarned} XP</span>
+          {/* Nút Xáo trộn (Shuffle) & Điểm XP */}
+          <div className="flex items-center space-x-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleShuffle}
+              className="px-3 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 hover:border-emerald-500 text-xs font-bold text-gray-700 dark:text-gray-200 hover:text-emerald-600 transition flex items-center space-x-1.5"
+              title={isEnMode ? 'Shuffle flashcards' : 'Xáo trộn thẻ từ vựng'}
+            >
+              <Shuffle className="w-3.5 h-3.5 text-emerald-500" />
+              <span>{isEnMode ? 'Shuffle' : 'Xáo trộn'}</span>
+            </button>
+
+            <div className="text-xs font-extrabold text-amber-600 dark:text-amber-400 flex items-center space-x-1 px-2.5 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800">
+              <Zap className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+              <span>+{sessionXpEarned} XP</span>
+            </div>
           </div>
         </div>
 
-        {/* Bộ chuyển đổi nhanh 4 dạng bài tập */}
+        {/* Bộ chuyển đổi nhanh 4 dạng bài tập & Smart Mix */}
         <div className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-gray-100 dark:border-gray-700/70">
           {EXERCISE_MODES.map((m) => {
             const Icon = m.icon;
@@ -455,18 +576,19 @@ export default function FlashcardsPage() {
 
       {/* 2. NỘI DUNG BÀI TẬP THEO DẠNG ĐANG KÍCH HOẠT */}
       {activeExerciseType === 'flip' && (
-        /* DẠNG 1: FLASHCARD LẬT THẺ 2 MẶT */
+        /* DẠNG 1: FLASHCARD LẬT THẺ 2 MẶT (TỪ VỰNG, PHIÊN ÂM, LOẠI TỪ - NGHĨA, VÍ DỤ, PRE/NEXT, CHƯA THUỘC/ĐÃ THUỘC) */
         <div className="space-y-4">
           <div
             onClick={() => setIsFlipped((prev) => !prev)}
-            className="cursor-pointer select-none rounded-3xl bg-white dark:bg-gray-800 border-2 border-gray-200/90 dark:border-gray-700 hover:border-emerald-500/70 p-8 sm:p-12 min-h-[300px] flex flex-col items-center justify-center text-center shadow-md transition-all"
+            className="cursor-pointer select-none rounded-3xl bg-white dark:bg-gray-800 border-2 border-gray-200/90 dark:border-gray-700 hover:border-emerald-500/70 p-8 sm:p-12 min-h-[320px] flex flex-col items-center justify-center text-center shadow-md transition-all relative overflow-hidden"
           >
+            {/* Tag góc biểu thị mặt thẻ */}
+            <div className="absolute top-4 right-4 text-[10px] font-bold text-gray-400">
+              {isFlipped ? (isEnMode ? 'Back face' : 'Mặt sau') : (isEnMode ? 'Front face' : 'Mặt trước')}
+            </div>
+
             {!isFlipped ? (
               <div className="space-y-4">
-                <span className="inline-block px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 text-[11px] font-black uppercase tracking-wider">
-                  {isEnMode ? 'Front • English Vocabulary' : 'Mặt trước • Từ vựng tiếng Anh'}
-                </span>
-
                 <h2 className="text-3xl sm:text-4xl font-black text-gray-900 dark:text-white tracking-tight">
                   {currentCard.word}
                 </h2>
@@ -492,39 +614,28 @@ export default function FlashcardsPage() {
                     <span>{isEnMode ? 'Listen' : 'Nghe phát âm'}</span>
                   </button>
                 </div>
-
-                <p className="text-xs text-gray-400 pt-4">
-                  {isEnMode ? (
-                    <>
-                      Click card or press{' '}
-                      <kbd className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 font-mono">
-                        Space
-                      </kbd>{' '}
-                      to flip for meaning & context
-                    </>
-                  ) : (
-                    <>
-                      Nhấn vào thẻ hoặc bấm phím{' '}
-                      <kbd className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 font-mono">
-                        Space
-                      </kbd>{' '}
-                      để lật xem nghĩa & ngữ cảnh
-                    </>
-                  )}
-                </p>
               </div>
             ) : (
               <div className="space-y-4 max-w-lg">
-                <span className="inline-block px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 text-[11px] font-black uppercase tracking-wider">
-                  {isEnMode ? 'Back • Meaning & Context' : 'Mặt sau • Nghĩa & Ngữ cảnh'}
-                </span>
+             
 
-                <h3 className="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400">
-                  {currentCard.meaning}
-                </h3>
+                {/* Hiển thị rõ loại từ - nghĩa của từ */}
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 text-xs font-mono font-black uppercase">
+                    ({currentPartOfSpeech})
+                  </span>
+                  <span className="text-gray-400 font-bold">•</span>
+                  <h3 className="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400">
+                    {currentCleanMeaning}
+                  </h3>
+                </div>
 
+                {/* Câu ví dụ ngữ cảnh */}
                 {currentCard.exampleSentence && (
-                  <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200/80 dark:border-gray-700 text-sm text-gray-700 dark:text-gray-200 italic space-y-2">
+                  <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200/80 dark:border-gray-700 text-sm text-gray-700 dark:text-gray-200 italic space-y-2 text-left">
+                    <p className="text-xs font-bold text-gray-500 uppercase not-italic">
+                      {isEnMode ? 'Example context:' : 'Câu ví dụ ngữ cảnh:'}
+                    </p>
                     <p>"{currentCard.exampleSentence}"</p>
                     <button
                       type="button"
@@ -536,7 +647,7 @@ export default function FlashcardsPage() {
                           speakRate: 0.95
                         });
                       }}
-                      className="text-xs not-italic font-bold text-emerald-600 dark:text-emerald-400 inline-flex items-center space-x-1"
+                      className="text-xs not-italic font-bold text-emerald-600 dark:text-emerald-400 inline-flex items-center space-x-1 hover:underline"
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                       <span>{isEnMode ? 'Listen to example' : 'Nghe câu ví dụ'}</span>
@@ -544,31 +655,53 @@ export default function FlashcardsPage() {
                   </div>
                 )}
 
-                <p className="text-xs text-gray-400">
-                  {isEnMode ? 'Click to flip back to front' : 'Nhấn để lật lại mặt trước'}
-                </p>
+              
               </div>
             )}
           </div>
 
-          {/* 2 nút tự đánh giá mức độ thuộc từ */}
-          <div className="grid grid-cols-2 gap-3">
+          {/* THANH ĐIỀU HƯỚNG PRE / NEXT & ĐÁNH GIÁ CHƯA THUỘC / ĐÃ THUỘC */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+            {/* Nút Trước (Pre) */}
+            <button
+              type="button"
+              disabled={currentIndex === 0}
+              onClick={handlePrev}
+              className="py-3 px-3 rounded-2xl border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 font-extrabold text-xs hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center justify-center space-x-1.5"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span>{isEnMode ? 'Pre' : 'Trước'}</span>
+            </button>
+
+            {/* Nút Chưa thuộc */}
             <button
               type="button"
               onClick={() => recordAndAdvance('learning')}
-              className="py-3.5 px-4 rounded-2xl bg-white dark:bg-gray-800 border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 font-extrabold text-xs hover:bg-amber-50/60 transition flex items-center justify-center space-x-2"
+              className="py-3 px-3 rounded-2xl bg-white dark:bg-gray-800 border-2 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 font-extrabold text-xs hover:bg-amber-50/60 transition flex items-center justify-center space-x-1.5 shadow-2xs"
             >
-              <RotateCcw className="w-4 h-4" />
-              <span>{isEnMode ? 'Still learning (Review later)' : 'Chưa nhớ rõ (Hẹn ôn lại)'}</span>
+              <RotateCcw className="w-4 h-4 text-amber-500" />
+              <span>{isEnMode ? 'Still learning' : 'Chưa thuộc'}</span>
             </button>
 
+            {/* Nút Đã thuộc (+5 XP) */}
             <button
               type="button"
               onClick={() => recordAndAdvance('mastered')}
-              className="py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-xs shadow-md transition flex items-center justify-center space-x-2"
+              className="py-3 px-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-xs shadow-md shadow-emerald-600/20 transition flex items-center justify-center space-x-1.5"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>{isEnMode ? 'Mastered (+5 XP)' : 'Đã nhớ tốt (+5 XP)'}</span>
+              <span>{isEnMode ? 'Mastered (+5 XP)' : 'Đã thuộc (+5 XP)'}</span>
+            </button>
+
+            {/* Nút Sau (Next) */}
+            <button
+              type="button"
+              disabled={currentIndex === cards.length - 1}
+              onClick={handleNext}
+              className="py-3 px-3 rounded-2xl border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 font-extrabold text-xs hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center justify-center space-x-1.5"
+            >
+              <span>{isEnMode ? 'Next' : 'Sau'}</span>
+              <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -680,10 +813,7 @@ export default function FlashcardsPage() {
                 ? 'Fill in the blank in context'
                 : 'Điền từ thích hợp vào câu ngữ cảnh'}
             </span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              {isEnMode ? 'Meaning hint:' : 'Gợi ý nghĩa tiếng Việt:'}{' '}
-              <strong className="text-gray-800 dark:text-gray-200">{currentCard.meaning}</strong>
-            </p>
+           
           </div>
 
           <div className="p-5 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 text-base sm:text-lg font-semibold text-gray-900 dark:text-white leading-relaxed">
@@ -699,7 +829,7 @@ export default function FlashcardsPage() {
               placeholder={
                 isEnMode
                   ? 'Type or select the English word below...'
-                  : 'Nhập hoặc chọn từ tiếng Anh bên dưới...'
+                  : 'Nhập từ đúng....'
               }
               className="flex-1 px-4 py-3 rounded-2xl bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-sm font-bold text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
@@ -713,23 +843,43 @@ export default function FlashcardsPage() {
             )}
           </form>
 
-          {/* Gợi ý nhanh 3 từ */}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-gray-400 font-semibold">
-              {isEnMode ? 'Quick hints:' : 'Gợi ý nhanh:'}
-            </span>
-            {optionsList.slice(0, 3).map((opt, idx) => (
+          {/* GỢI Ý NHANH: MẶC ĐỊNH KHÓA, CHỈ HIỆN KHI NGƯỜI HỌC CHỦ ĐỘNG MỞ VÀ BỊ TRỪ 7 ĐIỂM XP */}
+          {!unlockedHintCardIds.has(currentCard._id) ? (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
               <button
-                key={idx}
                 type="button"
-                disabled={Boolean(answerFeedback)}
-                onClick={() => setClozeInput(opt.word)}
-                className="px-3 py-1.5 rounded-xl bg-gray-100 dark:bg-gray-700/80 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-gray-700 dark:text-gray-200 font-bold border border-gray-200 dark:border-gray-600 transition"
+                disabled={Boolean(answerFeedback) || isUnlockingHint}
+                onClick={handleUnlockHint}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-xs font-black shadow-sm transition flex items-center space-x-1.5 shrink-0 self-start sm:self-auto active:scale-95"
               >
-                {opt.word}
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{isEnMode ? 'Hints' : 'Gợi ý'}</span>
               </button>
-            ))}
-          </div>
+            </div>
+          ) : (
+            <div className="space-y-2 p-3.5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/60 animate-fadeIn">
+              <div className="flex items-center justify-between text-xs font-bold text-gray-600 dark:text-gray-300">
+                <span className="flex items-center space-x-1.5 text-emerald-700 dark:text-emerald-300 font-extrabold">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{isEnMode ? 'Quick hints:' : 'Gợi ý nhanh:'}</span>
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {optionsList.slice(0, 3).map((opt, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={Boolean(answerFeedback)}
+                    onClick={() => setClozeInput(opt.word)}
+                    className="px-3.5 py-1.5 rounded-xl bg-white dark:bg-gray-800 hover:bg-emerald-50 dark:hover:bg-emerald-900/60 text-gray-800 dark:text-gray-100 font-bold border border-gray-200 dark:border-gray-700 hover:border-emerald-500 transition shadow-2xs"
+                  >
+                    {opt.word}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {answerFeedback && (
             <div className="pt-3 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between">
@@ -787,9 +937,7 @@ export default function FlashcardsPage() {
                 className="w-20 h-20 rounded-3xl bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white shadow-lg shadow-emerald-600/25 inline-flex flex-col items-center justify-center transition active:scale-95"
               >
                 <Volume2 className="w-8 h-8" />
-                <span className="text-[10px] font-bold mt-1">
-                  {isEnMode ? 'Listen' : 'Bấm nghe'}
-                </span>
+                
               </button>
             </div>
           </div>

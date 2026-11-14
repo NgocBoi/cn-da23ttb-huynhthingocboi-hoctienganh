@@ -2,7 +2,8 @@
   "nav": {
     "dashboard": "Tổng quan",
     "scenarios": "Chủ đề",
-    "vocabulary": "Từ vựng & Flashcard"
+    "vocabulary": "Từ vựng & Flashcard",
+    "leaderboard": "Bảng xếp hạng"
   },
   "header": {
     "streak": "ngày liên tiếp",

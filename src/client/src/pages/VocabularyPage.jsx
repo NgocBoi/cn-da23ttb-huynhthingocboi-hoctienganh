@@ -604,7 +604,7 @@ export default function VocabularyPage() {
                       <option value="new">{isEnMode ? 'New' : 'Chưa ôn'}</option>
                       <option value="learning">{isEnMode ? 'Learning' : 'Đang học'}</option>
                       <option value="mastered">
-                        {isEnMode ? 'Mastered (+5 XP)' : 'Đã thuộc (+5 XP)'}
+                        {isEnMode ? 'Mastered' : 'Đã thuộc'}
                       </option>
                     </select>
 

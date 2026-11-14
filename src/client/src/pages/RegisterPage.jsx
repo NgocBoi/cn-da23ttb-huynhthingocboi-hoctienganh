@@ -62,10 +62,10 @@ export default function RegisterPage() {
         <div className="text-center mb-8">
           <Link to="/" className="inline-flex items-center space-x-3 mb-4">
             <div className="w-12 h-12 rounded-2xl bg-primary-600 flex items-center justify-center text-white font-extrabold text-2xl shadow-lg shadow-primary-600/30">
-              S
+              L
             </div>
             <span className="text-3xl font-black bg-gradient-to-r from-primary-600 to-emerald-500 bg-clip-text text-transparent">
-              SpeakingAI
+              LinE
             </span>
           </Link>
           <h2 className="text-2xl font-bold text-gray-900 dark:text-white">

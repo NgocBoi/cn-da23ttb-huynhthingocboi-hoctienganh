@@ -73,6 +73,15 @@ const usefulVocabularySchema = new mongoose.Schema(
   { _id: false }
 );
 
+const usefulSentenceSchema = new mongoose.Schema(
+  {
+    english: { type: String, required: true },
+    vietnamese: { type: String, required: true },
+    context: { type: String, default: '' }
+  },
+  { _id: false }
+);
+
 const feedbackSchema = new mongoose.Schema(
   {
     status: {
@@ -106,12 +115,16 @@ const feedbackSchema = new mongoose.Schema(
       type: [usefulVocabularySchema],
       default: []
     },
+    usefulSentences: {
+      type: [usefulSentenceSchema],
+      default: []
+    },
     generatedAt: {
       type: Date,
       default: null
     }
   },
-  { _id: false }
+  { _id: false, strict: false }
 );
 
 const conversationSessionSchema = new mongoose.Schema(
@@ -164,6 +177,16 @@ const conversationSessionSchema = new mongoose.Schema(
     completedAt: {
       type: Date,
       default: null
+    },
+    durationSeconds: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true
     }
   },
   {
@@ -174,6 +197,7 @@ const conversationSessionSchema = new mongoose.Schema(
 // Compound index tối ưu cho tải Lịch sử và Dashboard theo thời gian
 conversationSessionSchema.index({ userId: 1, startedAt: -1 });
 conversationSessionSchema.index({ userId: 1, scenarioId: 1 });
+conversationSessionSchema.index({ userId: 1, isDeleted: 1 });
 
 export const ConversationSession = mongoose.model(
   'ConversationSession',

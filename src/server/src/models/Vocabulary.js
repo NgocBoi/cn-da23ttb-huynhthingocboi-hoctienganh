@@ -18,6 +18,11 @@ const vocabularySchema = new mongoose.Schema(
       trim: true,
       default: ''
     },
+    partOfSpeech: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     meaning: {
       type: String,
       required: [true, 'Nghĩa tiếng Việt không được để trống'],

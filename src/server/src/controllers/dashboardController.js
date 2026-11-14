@@ -2,7 +2,9 @@ import User from '../models/User.js';
 import ConversationSession from '../models/ConversationSession.js';
 import Scenario from '../models/Scenario.js';
 import Vocabulary from '../models/Vocabulary.js';
+import SpeakingTimeLog from '../models/SpeakingTimeLog.js';
 import { getUserGamificationProfile } from '../services/gamificationService.js';
+import { getWeeklySpeakingStats, syncSpeakingTimeForSession } from '../services/speakingTimeService.js';
 
 export const getDashboardSummary = async (req, res, next) => {
   try {
@@ -14,26 +16,56 @@ export const getDashboardSummary = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Người dùng không tồn tại' });
     }
 
-    // 2. Tìm phiên học dở dang gần nhất (in_progress), nếu không có thì lấy phiên gần nhất
+    // 2. Ưu tiên tìm phiên học đang diễn ra (in_progress).
+    // Nếu không còn phiên dở dang (hội thoại trước đã hoàn thành), đề xuất bài học tiếp theo chưa học.
     let activeSession = await ConversationSession.findOne({
       userId,
-      status: 'in_progress'
+      status: 'in_progress',
+      isDeleted: { $ne: true }
     })
       .populate('scenarioId')
       .sort({ updatedAt: -1 });
 
-    if (!activeSession) {
-      activeSession = await ConversationSession.findOne({ userId })
-        .populate('scenarioId')
-        .sort({ updatedAt: -1 });
-    }
+    let featuredScenario = null;
+    let heroStatus = 'recommended';
 
-    // Nếu người dùng mới hoàn toàn chưa có phiên nào, lấy 1 kịch bản mặc định làm bài học khởi đầu trên Hero
-    let featuredScenario = activeSession?.scenarioId || null;
-    if (!featuredScenario) {
-      featuredScenario =
-        (await Scenario.findOne({ cefrLevel: user.cefrLevel || 'A2', isActive: true })) ||
-        (await Scenario.findOne({ isActive: true }).sort({ createdAt: 1 }));
+    if (activeSession && activeSession.scenarioId) {
+      featuredScenario = activeSession.scenarioId;
+      heroStatus = 'in_progress';
+    } else {
+      // Tìm các tình huống người dùng đã hoàn thành
+      const completedSessions = await ConversationSession.find(
+        { userId, status: 'completed' },
+        'scenarioId'
+      );
+      const completedScenarioIds = completedSessions
+        .map((s) => s.scenarioId)
+        .filter(Boolean);
+
+      // Đề xuất tình huống mới theo trình độ CEFR của người dùng mà chưa hoàn thành
+      featuredScenario = await Scenario.findOne({
+        _id: { $nin: completedScenarioIds },
+        cefrLevel: user.cefrLevel || 'A2',
+        isActive: true
+      });
+
+      // Nếu không có, tìm bất kỳ tình huống nào chưa hoàn thành
+      if (!featuredScenario) {
+        featuredScenario = await Scenario.findOne({
+          _id: { $nin: completedScenarioIds },
+          isActive: true
+        });
+      }
+
+      // Nếu đã hoàn thành tất cả tình huống, lấy tình huống có điểm hoặc thời gian lâu nhất để luyện lại
+      if (!featuredScenario) {
+        featuredScenario =
+          (await Scenario.findOne({ cefrLevel: user.cefrLevel || 'A2', isActive: true })) ||
+          (await Scenario.findOne({ isActive: true }).sort({ createdAt: 1 }));
+      }
+
+      heroStatus = 'recommended';
+      activeSession = null;
     }
 
     // 3. Thống kê học tập tuần này (Thứ 2 -> Chủ Nhật theo giờ địa phương)
@@ -49,41 +81,29 @@ export const getDashboardSummary = async (req, res, next) => {
     endOfSunday.setDate(startOfMonday.getDate() + 6);
     endOfSunday.setHours(23, 59, 59, 999);
 
-    // Lấy toàn bộ phiên học trong tuần này của user
+    // Đồng bộ các phiên hội thoại trong tuần vào SpeakingTimeLog (nếu chưa có log)
     const weeklySessions = await ConversationSession.find({
       userId,
       updatedAt: { $gte: startOfMonday, $lte: endOfSunday }
-    });
+    }).populate('scenarioId');
 
-    const dayLabels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-    const todayIndex = currentDay === 0 ? 6 : currentDay - 1;
+    for (const sess of weeklySessions) {
+      await syncSpeakingTimeForSession(sess);
+    }
 
-    // Tính số phút luyện tập mỗi ngày trong tuần (mỗi tin nhắn ~ 2 phút, tối thiểu 5 phút nếu có phiên)
-    const dailyMinutes = [0, 0, 0, 0, 0, 0, 0];
-    weeklySessions.forEach((sess) => {
-      const d = new Date(sess.updatedAt || sess.createdAt);
-      const idx = d.getDay() === 0 ? 6 : d.getDay() - 1;
-      const msgCount = sess.messages?.length || 1;
-      const sessionMins = sess.durationSeconds
-        ? Math.max(3, Math.round(sess.durationSeconds / 60))
-        : Math.max(5, msgCount * 2);
-      dailyMinutes[idx] += sessionMins;
-    });
-
-    const weeklyActivity = dayLabels.map((label, idx) => ({
-      label,
-      minutes: dailyMinutes[idx],
-      hasActivity: dailyMinutes[idx] > 0,
-      isToday: idx === todayIndex
-    }));
-
-    const totalWeeklyMinutes = dailyMinutes.reduce((sum, m) => sum + m, 0);
+    // LẤY THỜI GIAN LUYỆN NÓI TỪ SpeakingTimeLog
+    // BẢO TOÀN VĨNH VIỄN: Khi người dùng xóa phiên hội thoại, thời gian luyện nói ở đây KHÔNG BAO GIỜ bị trừ đi!
+    const { dailyMinutes, weeklyActivity, totalWeeklyMinutes } = await getWeeklySpeakingStats(
+      userId,
+      startOfMonday,
+      endOfSunday
+    );
 
     // 4. Thống kê từ vựng, phiên học và Gamification từ DB
     const [allUserVocabs, totalSessions, completedSessions, gamification] = await Promise.all([
       Vocabulary.find({ userId }, 'masteryStatus'),
-      ConversationSession.countDocuments({ userId }),
-      ConversationSession.countDocuments({ userId, status: 'completed' }),
+      ConversationSession.countDocuments({ userId, isDeleted: { $ne: true } }),
+      ConversationSession.countDocuments({ userId, status: 'completed', isDeleted: { $ne: true } }),
       getUserGamificationProfile(userId)
     ]);
 
@@ -136,13 +156,15 @@ export const getDashboardSummary = async (req, res, next) => {
         heroLesson: featuredScenario
           ? {
               sessionId: activeSession?._id || null,
-              status: activeSession?.status || 'not_started',
-              completedSteps: completedObjectivesCount,
+              status: heroStatus,
+              completedSteps: activeSession ? completedObjectivesCount : 0,
               totalSteps: totalObjectivesCount,
-              progressPercent: Math.min(
-                100,
-                Math.round((completedObjectivesCount / Math.max(1, totalObjectivesCount)) * 100)
-              ),
+              progressPercent: activeSession
+                ? Math.min(
+                    100,
+                    Math.round((completedObjectivesCount / Math.max(1, totalObjectivesCount)) * 100)
+                  )
+                : 0,
               scenario: featuredScenario
             }
           : null,

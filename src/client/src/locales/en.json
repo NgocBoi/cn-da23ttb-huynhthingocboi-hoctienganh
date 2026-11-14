@@ -2,7 +2,8 @@
   "nav": {
     "dashboard": "Dashboard",
     "scenarios": "Scenarios",
-    "vocabulary": "Vocabulary & Flashcards"
+    "vocabulary": "Vocabulary & Flashcards",
+    "leaderboard": "Leaderboard"
   },
   "header": {
     "streak": "day streak",

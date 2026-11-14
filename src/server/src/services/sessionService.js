@@ -7,6 +7,7 @@ import { AppError } from '../middlewares/errorHandler.js';
 import * as aiConversationService from './aiConversationService.js';
 import * as feedbackService from './feedbackService.js';
 import * as gamificationService from './gamificationService.js';
+import { syncSpeakingTimeForSession } from './speakingTimeService.js';
 
 /**
  * Khởi tạo một phiên luyện tập giao tiếp mới (POST /api/sessions/start)
@@ -115,7 +116,8 @@ export const getSessionById = async ({ sessionId, userId }) => {
  * @param {Object} query - Bộ lọc status, limit, page
  */
 export const getUserSessions = async ({ userId, status, limit = 20, page = 1 }) => {
-  const filter = { userId };
+  // Chỉ lấy các phiên chưa bị xóa khỏi lịch sử
+  const filter = { userId, isDeleted: { $ne: true } };
   if (status && ['in_progress', 'completed', 'abandoned', 'failed'].includes(status)) {
     filter.status = status;
   }
@@ -141,13 +143,16 @@ export const getUserSessions = async ({ userId, status, limit = 20, page = 1 }) 
 
 /**
  * Xóa một phiên luyện tập khỏi lịch sử
+ * ĐẢM BẢO BẢO TOÀN THỜI GIAN LUYỆN NÓI:
+ * Trước khi ẩn phiên khỏi lịch sử, đồng bộ toàn bộ thời gian luyện nói vào SpeakingTimeLog
+ * để thành tựu học tập không bao giờ bị trừ đi.
  */
 export const deleteSession = async ({ sessionId, userId }) => {
   if (!mongoose.Types.ObjectId.isValid(sessionId)) {
     throw new AppError('Định dạng mã phiên hội thoại không hợp lệ.', 400, 'INVALID_SESSION_ID');
   }
 
-  const session = await ConversationSession.findById(sessionId);
+  const session = await ConversationSession.findById(sessionId).populate('scenarioId');
   if (!session) {
     throw new AppError('Không tìm thấy phiên luyện tập cần xóa.', 404, 'SESSION_NOT_FOUND');
   }
@@ -156,15 +161,37 @@ export const deleteSession = async ({ sessionId, userId }) => {
     throw new AppError('Bạn không có quyền xóa phiên luyện tập này.', 403, 'FORBIDDEN_RESOURCE');
   }
 
-  await ConversationSession.findByIdAndDelete(sessionId);
+  // 1. Lưu bảo toàn vĩnh viễn thời gian luyện nói của phiên vào SpeakingTimeLog
+  try {
+    await syncSpeakingTimeForSession(session);
+  } catch (err) {
+    console.warn('[deleteSession] Không thể đồng bộ thời gian luyện nói:', err.message);
+  }
+
+  // 2. Ẩn phiên khỏi danh sách lịch sử hội thoại (soft-delete)
+  session.isDeleted = true;
+  await session.save();
+
   return { success: true };
 };
 
 /**
  * Xóa toàn bộ lịch sử luyện tập của người dùng
+ * ĐẢM BẢO BẢO TOÀN THỜI GIAN LUYỆN NÓI:
+ * Đồng bộ toàn bộ các phiên vào SpeakingTimeLog trước khi ẩn.
  */
 export const clearUserSessions = async (userId) => {
-  await ConversationSession.deleteMany({ userId });
+  try {
+    const sessions = await ConversationSession.find({ userId, isDeleted: { $ne: true } }).populate('scenarioId');
+    for (const sess of sessions) {
+      await syncSpeakingTimeForSession(sess);
+    }
+  } catch (err) {
+    console.warn('[clearUserSessions] Không thể đồng bộ thời gian luyện nói:', err.message);
+  }
+
+  // Ẩn toàn bộ phiên khỏi danh sách lịch sử (soft-delete)
+  await ConversationSession.updateMany({ userId }, { $set: { isDeleted: true } });
   return { success: true };
 };
 
@@ -251,14 +278,54 @@ export const sendMessage = async ({
 
   session.messages.push(aiMessage);
 
-  // 4. Cập nhật các mục tiêu đã hoàn thành (nếu có)
+  // 4. Cập nhật các mục tiêu đã hoàn thành (nếu có) - bảo đảm luôn là kiểu [Number]
   if (Array.isArray(aiTurnResult.completedObjectives) && aiTurnResult.completedObjectives.length > 0) {
-    const set = new Set([...session.completedObjectives, ...aiTurnResult.completedObjectives]);
-    session.completedObjectives = Array.from(set);
+    const rawObjectives = Array.isArray(session.scenarioId?.objectives)
+      ? session.scenarioId.objectives
+      : [];
+
+    const newIndices = [];
+    aiTurnResult.completedObjectives.forEach((item) => {
+      if (typeof item === 'number' && !isNaN(item)) {
+        newIndices.push(item);
+      } else if (typeof item === 'string') {
+        const parsed = parseInt(item, 10);
+        if (!isNaN(parsed)) {
+          newIndices.push(parsed);
+        } else {
+          // Nếu AI trả về nguyên văn chuỗi mục tiêu, map sang index trong scenario.objectives
+          const foundIdx = rawObjectives.findIndex((obj) => {
+            const objText = typeof obj === 'string' ? obj : obj?.en || obj?.text || '';
+            return objText.includes(item) || item.includes(objText);
+          });
+          if (foundIdx !== -1) {
+            newIndices.push(foundIdx);
+          }
+        }
+      }
+    });
+
+    const existing = (session.completedObjectives || []).filter(
+      (x) => typeof x === 'number' && !isNaN(x)
+    );
+    session.completedObjectives = Array.from(new Set([...existing, ...newIndices]));
   }
 
-  // 5. Lưu lại vào MongoDB
+  // 5. Cập nhật thời lượng luyện tập ước tính
+  const now = new Date();
+  const start = session.startedAt ? new Date(session.startedAt) : now;
+  session.durationSeconds = Math.max(
+    session.durationSeconds || 0,
+    Math.round((now.getTime() - start.getTime()) / 1000)
+  );
+
+  // 6. Lưu lại vào MongoDB
   await session.save();
+
+  // 7. Đồng bộ tự động vào SpeakingTimeLog
+  syncSpeakingTimeForSession(session).catch((e) =>
+    console.warn('[sendMessage] Không thể đồng bộ thời gian luyện nói:', e.message)
+  );
 
   return {
     isDuplicate: false,
@@ -340,14 +407,21 @@ export const completeSession = async ({ sessionId, userId, language = 'vi' }) =>
     overallScore: feedbackResult.overallScore,
     summary: feedbackResult.summary,
     strengths: feedbackResult.strengths || [],
-    areasForImprovement: feedbackResult.areasForImprovement || [],
-    sentenceCorrections: feedbackResult.sentenceCorrections || [],
+    areasForImprovement: feedbackResult.improvements || feedbackResult.areasForImprovement || [],
+    sentenceCorrections: [],
     usefulVocabularies: feedbackResult.usefulVocabularies || [],
+    usefulSentences: feedbackResult.useful_sentences || feedbackResult.usefulSentences || [],
     generatedAt: new Date()
   };
 
   session.status = 'completed';
-  session.completedAt = session.completedAt || new Date();
+  const now = new Date();
+  session.completedAt = session.completedAt || now;
+  const start = session.startedAt ? new Date(session.startedAt) : now;
+  session.durationSeconds = Math.max(
+    session.durationSeconds || 0,
+    Math.round((session.completedAt.getTime() - start.getTime()) / 1000)
+  );
 
   // 2. Xử lý Gamification (XP, Streak theo múi giờ Việt Nam & Huy hiệu Badges) qua gamificationService
   try {
@@ -363,6 +437,12 @@ export const completeSession = async ({ sessionId, userId, language = 'vi' }) =>
   }
 
   await session.save();
+
+  // 3. ĐẢM BẢO BẢO TOÀN THỜI GIAN LUYỆN NÓI VĨNH VIỄN
+  syncSpeakingTimeForSession(session).catch((e) =>
+    console.warn('[completeSession] Không thể đồng bộ thời gian luyện nói:', e.message)
+  );
+
   return session;
 };
 

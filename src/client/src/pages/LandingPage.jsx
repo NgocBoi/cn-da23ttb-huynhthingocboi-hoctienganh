@@ -89,10 +89,10 @@ export default function LandingPage() {
       <header className="max-w-6xl mx-auto w-full px-5 py-4 flex items-center justify-between border-b border-gray-100 dark:border-gray-800/80">
         <Link to="/" className="flex items-center space-x-2.5 group">
           <div className="w-8 h-8 rounded-xl bg-primary-600 flex items-center justify-center text-white font-black text-base shadow-sm group-hover:scale-105 transition-transform">
-            S
+            L
           </div>
           <span className="text-lg font-black bg-gradient-to-r from-primary-600 to-emerald-500 bg-clip-text text-transparent">
-            SpeakingAI
+            LinE
           </span>
         </Link>
 
@@ -329,7 +329,7 @@ export default function LandingPage() {
 
       {/* 5. FOOTER */}
       <footer className="border-t border-gray-100 dark:border-gray-800 py-4 text-center text-xs text-gray-400">
-        SpeakingAI © 2026 • Nền tảng học tiếng Anh giao tiếp theo ngữ cảnh.
+        LinE © 2026 • Nền tảng học tiếng Anh giao tiếp theo ngữ cảnh.
       </footer>
     </div>
   );

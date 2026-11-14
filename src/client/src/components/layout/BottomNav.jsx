@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Compass, BookMarked } from 'lucide-react';
+import { LayoutDashboard, Compass, BookMarked, Trophy } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 
 export default function BottomNav() {
@@ -21,6 +21,11 @@ export default function BottomNav() {
       to: '/vocabularies',
       label: t('nav.vocabulary'),
       icon: BookMarked,
+    },
+    {
+      to: '/leaderboard',
+      label: t('nav.leaderboard'),
+      icon: Trophy,
     },
   ];
 

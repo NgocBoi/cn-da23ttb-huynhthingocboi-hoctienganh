@@ -2,7 +2,8 @@ import { getGeminiModel } from '../config/gemini.js';
 import { buildEvaluationPrompt } from '../prompts/evaluationPrompt.js';
 
 /**
- * Tạo đánh giá dự phòng thông minh dựa trên dữ liệu thực của phiên hội thoại khi Gemini offline/quota
+ * Tạo đánh giá tổng kết dự phòng thông minh khi Gemini offline hoặc hết quota
+ * Bám sát kịch bản hội thoại thực tế và tuân thủ 8 nguyên tắc đánh giá.
  */
 const buildFallbackFeedback = ({ session, scenario, explainLanguage = 'Vietnamese' }) => {
   const isEnglish = explainLanguage.toLowerCase().includes('english');
@@ -10,99 +11,174 @@ const buildFallbackFeedback = ({ session, scenario, explainLanguage = 'Vietnames
   const userMessages = messages.filter((m) => m.sender === 'user');
   const userTurns = userMessages.length;
 
-  const totalObj = scenario?.objectives?.length || 5;
+  const totalObj = scenario?.objectives?.length || 4;
   const completedObj = session?.completedObjectives?.length || Math.min(totalObj, Math.max(1, userTurns));
+  const baseScore = userTurns === 0 ? 50 : Math.min(95, 72 + userTurns * 5 + completedObj * 2);
 
-  // Tính điểm dựa trên số lượt phản hồi và mục tiêu đạt được
-  const baseScore = userTurns === 0 ? 45 : Math.min(95, 68 + userTurns * 6 + completedObj * 3);
+  const scenarioTitle = scenario?.title || 'Conversation';
+  const scenarioTitleLower = [scenario?.title, scenario?.titleVi, scenario?.aiRole, scenario?.slug]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
 
-  const sampleVocabs =
-    Array.isArray(scenario?.sampleVocabularies) && scenario.sampleVocabularies.length > 0
-      ? scenario.sampleVocabularies.map((v) => ({
-          wordOrPhrase: v.wordOrPhrase,
-          phonetic: v.phonetic || '',
-          meaning: v.meaning,
-          exampleSentence: v.exampleSentence || ''
-        }))
-      : [
-          {
-            wordOrPhrase: 'I would appreciate it if...',
-            phonetic: '/aɪ wʊd əˈpriːʃieɪt ɪt ɪf/',
-            meaning: isEnglish ? 'Polite expression to make a request' : 'Cấu trúc lịch sự khi nhờ hỗ trợ',
-            exampleSentence: 'I would appreciate it if you could check that for me.'
-          },
-          {
-            wordOrPhrase: 'Could I have...',
-            phonetic: '/kʊd aɪ hæv/',
-            meaning: isEnglish ? 'Polite way to ask for something' : 'Cách hỏi xin/gọi món lịch sự',
-            exampleSentence: 'Could I have a receipt, please?'
-          }
-        ];
+  // 1. Điểm mạnh (strengths)
+  const strengths = isEnglish
+    ? [
+        'Understood conversational cues well and stayed contextually relevant throughout.',
+        'Communicated clearly and politely with appropriate responses to questions.'
+      ]
+    : [
+        'Hiểu tốt ý định giao tiếp của đối tác và phản hồi đúng trọng tâm tình huống.',
+        'Diễn đạt rõ ràng, lịch sự và tự nhiên, giúp cuộc trò chuyện diễn ra mạch lạc.'
+      ];
 
-  // Tạo gợi ý nâng cấp câu từ chính các câu thực tế người học đã nói
-  const sentenceCorrections = userMessages.slice(0, 3).map((msg) => {
-    const raw = msg.content.trim();
-    const endsWithPunctuation = /[.!?]$/.test(raw);
-    const hasPlease = /please|thank|could|would/i.test(raw);
+  // 2. Cần cải thiện (improvements)
+  const improvements = isEnglish
+    ? [
+        'Try expanding answers with follow-up questions to lead the conversation more actively.',
+        'Practice using complete polite sentences when expressing specific preferences.'
+      ]
+    : [
+        'Có thể mở rộng câu trả lời và chủ động hỏi lại đối tác để cuộc trò chuyện thêm sinh động.',
+        'Luyện tập sử dụng thêm các cấu trúc câu giao tiếp hoàn chỉnh khi đưa ra yêu cầu.'
+      ];
 
-    let better = raw;
-    if (!endsWithPunctuation) better += '.';
-    if (!hasPlease && raw.split(' ').length < 8) {
-      better = `Could you please help me with this: ${raw.charAt(0).toLowerCase() + raw.slice(1)}${endsWithPunctuation ? '' : '?'}`;
-    } else if (!hasPlease) {
-      better = `${raw.replace(/[.!?]+$/, '')}, please.`;
-    }
+  // 3. Từ vựng cần học (vocabulary)
+  let vocabulary = [];
+  if (scenarioTitleLower.includes('hotel') || scenarioTitleLower.includes('khách sạn')) {
+    vocabulary = [
+      {
+        word: 'reservation',
+        meaning: isEnglish ? 'A booking for a room' : 'Đặt phòng, đặt chỗ trước',
+        example: 'I have a reservation under the name Tran for three nights.'
+      },
+      {
+        word: 'higher floor',
+        meaning: isEnglish ? 'An upper level of the building' : 'Tầng cao hơn',
+        example: 'I would prefer a room on a higher floor with a nice view.'
+      },
+      {
+        word: 'key card',
+        meaning: isEnglish ? 'Electronic card to unlock hotel room' : 'Thẻ từ mở khóa phòng',
+        example: 'Here is your room key card for room 502.'
+      }
+    ];
+  } else if (scenarioTitleLower.includes('coffee') || scenarioTitleLower.includes('cafe') || scenarioTitleLower.includes('quán cà phê')) {
+    vocabulary = [
+      {
+        word: 'takeaway',
+        meaning: isEnglish ? 'Food or drink bought to eat elsewhere' : 'Mang đi / mang về',
+        example: 'Will that be for here or takeaway?'
+      },
+      {
+        word: 'light ice',
+        meaning: isEnglish ? 'A smaller amount of ice in a drink' : 'Ít đá',
+        example: 'Could I get an iced latte with light ice, please?'
+      },
+      {
+        word: 'plant-based milk',
+        meaning: isEnglish ? 'Non-dairy milk (oat, almond, soy)' : 'Sữa có nguồn gốc thực vật (sữa hạt)',
+        example: 'Do you offer plant-based milk alternatives?'
+      }
+    ];
+  } else if (scenarioTitleLower.includes('interview') || scenarioTitleLower.includes('phỏng vấn')) {
+    vocabulary = [
+      {
+        word: 'standout achievement',
+        meaning: isEnglish ? 'A prominent or exceptional success' : 'Thành tích nổi bật, ấn tượng nhất',
+        example: 'My standout achievement is developing an AI-powered learning app.'
+      },
+      {
+        word: 'user experience',
+        meaning: isEnglish ? 'Overall experience of a person using a product' : 'Trải nghiệm người dùng (UX)',
+        example: 'I focus on creating intuitive user experiences.'
+      }
+    ];
+  } else {
+    vocabulary = [
+      {
+        word: 'I would appreciate it if...',
+        meaning: isEnglish ? 'Polite formula to request something' : 'Tôi rất cảm kích nếu bạn có thể...',
+        example: 'I would appreciate it if you could verify this for me.'
+      },
+      {
+        word: 'Could you please...',
+        meaning: isEnglish ? 'Courteous way to make a request' : 'Bạn có thể vui lòng... được không?',
+        example: 'Could you please check my booking details?'
+      }
+    ];
+  }
 
-    return {
-      userSentence: raw,
-      betterSentence: better === raw ? `Certainly! ${raw}` : better,
-      explanation: isEnglish
-        ? 'Adding polite markers or transitional phrases makes your spoken English sound more natural and courteous.'
-        : 'Bổ sung từ nối lịch sự hoặc cấu trúc câu đầy đủ giúp lời thoại tự nhiên, chuẩn ngữ điệu giao tiếp bản xứ hơn.'
-    };
-  });
-
-  if (isEnglish) {
-    return {
-      overallScore: baseScore,
-      summary:
-        userTurns > 0
-          ? `Great effort completing the "${scenario?.title || 'Role-play'}" scenario! You communicated your main ideas clearly across ${userTurns} conversational turns.`
-          : `You started the "${scenario?.title || 'Role-play'}" scenario. Try engaging in more turns next time to receive detailed sentence-by-sentence feedback.`,
-      strengths: [
-        'Responded directly to the conversational context and stayed in role.',
-        'Used clear and understandable vocabulary suitable for the situation.'
-      ],
-      areasForImprovement: [
-        'Expand your sentences with polite modal verbs (such as "Could I...", "Would it be possible...") for higher naturalness.',
-        'Incorporate more scenario-specific collocations to enrich your expression.'
-      ],
-      sentenceCorrections,
-      usefulVocabularies: sampleVocabs
-    };
+  // 4. Câu giao tiếp cần ghi nhớ (useful_sentences)
+  let useful_sentences = [];
+  if (scenarioTitleLower.includes('hotel') || scenarioTitleLower.includes('khách sạn')) {
+    useful_sentences = [
+      {
+        english: 'I have a reservation under the name [Name].',
+        vietnamese: 'Tôi có đặt phòng trước dưới tên [Tên].',
+        context: 'Khi đến quầy lễ tân làm thủ tục nhận phòng (check-in).'
+      },
+      {
+        english: 'Sure, here is my passport.',
+        vietnamese: 'Vâng được chứ, đây là hộ chiếu của tôi.',
+        context: 'Khi nhân viên lễ tân yêu cầu xuất trình giấy tờ tùy thân.'
+      },
+      {
+        english: 'Could I have a room on a higher floor, please?',
+        vietnamese: 'Tôi có thể xin phòng ở tầng cao hơn được không?',
+        context: 'Khi muốn đề đạt sở thích về vị trí phòng ở khách sạn.'
+      }
+    ];
+  } else if (scenarioTitleLower.includes('coffee') || scenarioTitleLower.includes('cafe')) {
+    useful_sentences = [
+      {
+        english: 'Could I get a large iced Americano with light ice, please?',
+        vietnamese: 'Cho tôi xin một cốc Americano đá cỡ lớn, ít đá nhé.',
+        context: 'Khi gọi đồ uống kèm yêu cầu cụ thể về kích cỡ và đá.'
+      },
+      {
+        english: 'Can I pay by credit card?',
+        vietnamese: 'Tôi có thể thanh toán bằng thẻ tín dụng được không?',
+        context: 'Khi hỏi phương thức thanh toán tại quầy.'
+      }
+    ];
+  } else {
+    useful_sentences = [
+      {
+        english: 'Could you please help me with that?',
+        vietnamese: 'Bạn có thể hỗ trợ tôi việc đó được không?',
+        context: 'Khi muốn nhờ hỗ trợ lịch sự trong giao tiếp.'
+      },
+      {
+        english: 'Thank you for your assistance!',
+        vietnamese: 'Cảm ơn bạn rất nhiều vì đã hỗ trợ tôi!',
+        context: 'Khi kết thúc cuộc trò chuyện để bày tỏ sự cảm kích.'
+      }
+    ];
   }
 
   return {
     overallScore: baseScore,
-    summary:
-      userTurns > 0
-        ? `Bạn đã hoàn thành tốt tình huống "${scenario?.title || 'Giao tiếp thực tế'}" với ${userTurns} lượt phản xạ rõ ràng, bám sát ngữ cảnh nhân vật.`
-        : `Bạn vừa kết thúc sớm tình huống "${scenario?.title || 'Giao tiếp'}". Hãy thực hành đối thoại nhiều lượt hơn ở lần tới để nhận phân tích chi tiết từng câu nhé!`,
-    strengths: [
-      'Phản xạ đúng trọng tâm ngữ cảnh và giữ đúng vai trò giao tiếp.',
-      'Diễn đạt ý chính rõ ràng, giúp cuộc hội thoại diễn ra tự nhiên.'
-    ],
-    areasForImprovement: [
-      'Có thể mở rộng câu trả lời bằng các cấu trúc lịch sự ("Could I have...", "Would you mind...") để tăng độ tự nhiên.',
-      'Chủ động vận dụng thêm các cụm từ vựng theo chủ đề để nâng cao điểm từ vựng.'
-    ],
-    sentenceCorrections,
-    usefulVocabularies: sampleVocabs
+    summary: isEnglish
+      ? `You completed the "${scenarioTitle}" scenario with ${userTurns} turns. Communication goals were successfully achieved!`
+      : `Bạn đã hoàn thành tốt tình huống "${scenarioTitle}" với ${userTurns} lượt thoại. Mục tiêu giao tiếp đã đạt được!`,
+    strengths,
+    improvements,
+    areasForImprovement: improvements, // tương thích dữ liệu cũ
+    vocabulary,
+    usefulVocabularies: vocabulary.map((v) => ({
+      wordOrPhrase: v.word,
+      meaning: v.meaning,
+      exampleSentence: v.example
+    })),
+    useful_sentences,
+    usefulSentences: useful_sentences,
+    sentenceCorrections: []
   };
 };
 
 /**
- * Phân tích toàn bộ transcript phiên học và sinh báo cáo Feedback 4 khía cạnh bằng Gemini
+ * Phân tích toàn bộ transcript phiên học và sinh báo cáo Feedback 4 nội dung bằng Gemini
  */
 export const generateSessionFeedback = async ({
   session,
@@ -114,7 +190,6 @@ export const generateSessionFeedback = async ({
   const messages = Array.isArray(session?.messages) ? session.messages : [];
   const userMessages = messages.filter((m) => m.sender === 'user');
 
-  // Nếu người học chưa nói câu nào thì trả ngay bản đánh giá khích lệ mà không tốn quota AI
   if (userMessages.length === 0) {
     return fallbackData;
   }
@@ -137,7 +212,7 @@ export const generateSessionFeedback = async ({
       .join('\n');
 
     const prompt = buildEvaluationPrompt({
-      scenarioTitle: scenario?.title || 'English Role-play Conversation',
+      scenarioTitle: scenario?.title || 'English Conversation',
       aiRole,
       userRole,
       cefrLevel: session?.cefrLevel || scenario?.cefrLevel || 'A2',
@@ -146,38 +221,72 @@ export const generateSessionFeedback = async ({
     });
 
     const result = await model.generateContent(prompt);
-    const responseText = result.response.text();
-    const parsed = JSON.parse(responseText);
+    const rawText = result.response.text();
+    const cleanedJson = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+    const parsed = JSON.parse(cleanedJson);
 
     const overallScore =
       typeof parsed.overallScore === 'number'
         ? Math.max(0, Math.min(100, Math.round(parsed.overallScore)))
         : fallbackData.overallScore;
 
+    // 1. Điểm mạnh
+    const strengths =
+      Array.isArray(parsed.strengths) && parsed.strengths.length > 0
+        ? parsed.strengths.filter((s) => typeof s === 'string' && s.trim())
+        : fallbackData.strengths;
+
+    // 2. Cần cải thiện
+    const rawImprovements = parsed.improvements || parsed.areasForImprovement || [];
+    const improvements =
+      Array.isArray(rawImprovements) && rawImprovements.length > 0
+        ? rawImprovements.filter((s) => typeof s === 'string' && s.trim())
+        : fallbackData.improvements;
+
+    // 3. Từ vựng cần học
+    const rawVocab = parsed.vocabulary || parsed.usefulVocabularies || [];
+    const vocabulary =
+      Array.isArray(rawVocab) && rawVocab.length > 0
+        ? rawVocab
+            .filter((v) => v && (v.word || v.wordOrPhrase) && v.meaning)
+            .map((v) => ({
+              word: (v.word || v.wordOrPhrase).trim(),
+              meaning: v.meaning.trim(),
+              example: (v.example || v.exampleSentence || '').trim()
+            }))
+        : fallbackData.vocabulary;
+
+    // 4. Câu giao tiếp cần ghi nhớ
+    const rawSentences = parsed.useful_sentences || parsed.usefulSentences || [];
+    const useful_sentences =
+      Array.isArray(rawSentences) && rawSentences.length > 0
+        ? rawSentences
+            .filter((s) => s && s.english && s.vietnamese)
+            .map((s) => ({
+              english: s.english.trim(),
+              vietnamese: s.vietnamese.trim(),
+              context: (s.context || '').trim()
+            }))
+        : fallbackData.useful_sentences;
+
     return {
       overallScore,
-      summary:
-        parsed.summary && parsed.summary.trim() ? parsed.summary.trim() : fallbackData.summary,
-      strengths:
-        Array.isArray(parsed.strengths) && parsed.strengths.length > 0
-          ? parsed.strengths
-          : fallbackData.strengths,
-      areasForImprovement:
-        Array.isArray(parsed.areasForImprovement) && parsed.areasForImprovement.length > 0
-          ? parsed.areasForImprovement
-          : fallbackData.areasForImprovement,
-      sentenceCorrections: Array.isArray(parsed.sentenceCorrections)
-        ? parsed.sentenceCorrections.filter(
-            (c) => c && c.userSentence && c.betterSentence && c.explanation
-          )
-        : fallbackData.sentenceCorrections,
-      usefulVocabularies:
-        Array.isArray(parsed.usefulVocabularies) && parsed.usefulVocabularies.length > 0
-          ? parsed.usefulVocabularies.filter((v) => v && v.wordOrPhrase && v.meaning)
-          : fallbackData.usefulVocabularies
+      summary: parsed.summary && parsed.summary.trim() ? parsed.summary.trim() : fallbackData.summary,
+      strengths,
+      improvements,
+      areasForImprovement: improvements,
+      vocabulary,
+      usefulVocabularies: vocabulary.map((v) => ({
+        wordOrPhrase: v.word,
+        meaning: v.meaning,
+        exampleSentence: v.example
+      })),
+      useful_sentences,
+      usefulSentences: useful_sentences,
+      sentenceCorrections: []
     };
   } catch (error) {
-    console.warn('[feedbackService] Lỗi gọi Gemini chấm điểm (dùng fallback):', error.message);
+    console.warn('[feedbackService] Lỗi gọi Gemini tổng kết phiên (dùng fallback):', error.message);
     return fallbackData;
   }
 };

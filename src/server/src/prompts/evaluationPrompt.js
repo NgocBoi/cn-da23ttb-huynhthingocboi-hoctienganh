@@ -1,5 +1,10 @@
 /**
- * Prompt Đánh Giá Sau Phiên (Post-session Evaluation Prompt - Đa Ngôn Ngữ) theo PRD mục 10.3
+ * Prompt Đánh Giá Tổng Kết Sau Khi Kết Thúc Luyện Tập
+ * Đơn giản hóa cơ chế phản hồi, tập trung vào 4 nội dung chính:
+ * 1. Điểm mạnh (strengths): Những gì người học làm tốt trong toàn bộ cuộc hội thoại.
+ * 2. Cần cải thiện (improvements): Những vấn đề người học cần chú ý cải thiện, không tạo lỗi giả.
+ * 3. Từ vựng cần học (vocabulary): Từ/cụm từ, nghĩa tiếng Việt, ví dụ sử dụng.
+ * 4. Câu giao tiếp cần ghi nhớ (useful_sentences): Câu tiếng Anh, nghĩa tiếng Việt, ngữ cảnh sử dụng.
  */
 export const buildEvaluationPrompt = ({
   scenarioTitle,
@@ -10,45 +15,45 @@ export const buildEvaluationPrompt = ({
   conversationTranscript = ''
 }) => {
   return `You are an expert English language assessor and conversational coach.
-Analyze the following complete transcript of a role-play conversation between a learner (${userRole}) and an AI (${aiRole}) in the scenario "${scenarioTitle}".
+Analyze the following complete transcript of a role-play conversation between a learner (${userRole}) and an AI partner (${aiRole}) in the scenario "${scenarioTitle}".
 Target CEFR Level: ${cefrLevel}
-Explanation Language: ${explainLanguage} (Write all summary remarks, strengths, improvement areas, grammar explanations, and vocabulary definitions strictly in ${explainLanguage}).
+Explanation Language: ${explainLanguage} (Write comments, definitions, and contexts in ${explainLanguage}; keep English sentences and vocabulary intact).
 
 Full Conversation Transcript:
 ${conversationTranscript}
 
-Evaluation Guidelines:
-1. Evaluate ONLY what can be reasonably inferred from the textual transcript:
-   - Grammatical accuracy and structure.
-   - Vocabulary choice and appropriateness for CEFR level ${cefrLevel}.
-   - Contextual relevance and completion of conversational goals.
-   - Naturalness, politeness, and clarity of expression.
-2. DO NOT claim to assess pronunciation, stress, intonation, or speaking pace, as audio signals are not present in the text transcript.
-3. Be constructive, positive, and motivating. Do not penalize simple sentences if they are contextually accurate and fit the learner's level.
+EVALUATION PRINCIPLES (MUST STRICTLY FOLLOW):
+1. EVALUATE ENTIRE CONVERSATION: Base your assessment on the overall conversation flow and communication success, not on isolated individual words.
+2. DO NOT DISQUALIFY VALID VARIATIONS: Never consider a sentence wrong simply because it differs from standard textbook templates. Accept different natural phrasings if contextually accurate.
+3. ACCEPT SHORT CONTEXTUAL ANSWERS: Short answers (such as "Sure, here is my passport", "I have a reservation", "Higher floor, please") are completely natural in real-life English. Acknowledge them positively and DO NOT mark them as errors.
+4. DISTINGUISH GRAMMAR FROM MINOR TYPOS: Distinguish actual grammatical breakdown from mere lack of capitalization or missing period at the end of a chat text. Do not invent grammar errors for simple missing periods.
+5. PRESERVE ORIGINAL COMMUNICATIVE INTENT: Never alter or invent intentions that the learner never had.
+6. NO GROUNDLESS CRITICISM: Only point out issues that the learner actually demonstrated. Do not invent fake mistakes.
+7. HIGH RELEVANCE: Suggest only vocabulary and useful sentences directly tied to this scenario ("${scenarioTitle}").
+8. LANGUAGE CLARITY: Use ${explainLanguage} for all evaluations, meanings, and contexts to help the learner understand easily. Keep English words and sentences in natural English.
 
 Return a valid JSON object matching this exact schema:
 {
   "overallScore": 85,
-  "summary": "<Encouraging overall evaluation written in ${explainLanguage}>",
+  "summary": "<Encouraging overall summary written in ${explainLanguage}>",
   "strengths": [
-    "<Specific aspect the learner handled well, written in ${explainLanguage}>"
+    "<Specific thing the learner did well in this conversation, written in ${explainLanguage}>"
   ],
-  "areasForImprovement": [
-    "<Specific constructive point for improvement written in ${explainLanguage}>"
+  "improvements": [
+    "<Specific constructive improvement point, written in ${explainLanguage}>"
   ],
-  "sentenceCorrections": [
+  "vocabulary": [
     {
-      "userSentence": "<Original English sentence spoken by the learner>",
-      "betterSentence": "<More natural, idiomatic, or grammatically accurate English version>",
-      "explanation": "<Clear, concise explanation of the improvement written in ${explainLanguage}>"
+      "word": "<Key English word or phrase from or relevant to the conversation>",
+      "meaning": "<Clear meaning in ${explainLanguage}>",
+      "example": "<Natural English example sentence relevant to this scenario>"
     }
   ],
-  "usefulVocabularies": [
+  "useful_sentences": [
     {
-      "wordOrPhrase": "<Valuable contextual English word or collocation>",
-      "phonetic": "<Accurate IPA phonetic transcription>",
-      "meaning": "<Clear definition written in ${explainLanguage}>",
-      "exampleSentence": "<Natural English example sentence within this scenario context>"
+      "english": "<High-value natural English sentence for this scenario>",
+      "vietnamese": "<Natural translation in ${explainLanguage}>",
+      "context": "<When and how to use this sentence, written in ${explainLanguage}>"
     }
   ]
 }`;

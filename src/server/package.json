@@ -1,7 +1,7 @@
 {
   "name": "speaking-ai-server",
   "version": "1.0.0",
-  "description": "Backend API for SpeakingAI English learning platform",
+  "description": "Backend API for LinE English learning platform",
   "main": "src/server.js",
   "type": "module",
   "scripts": {
@@ -17,7 +17,6 @@
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.9.5",
-    "speaking-ai": "file:..",
     "zod": "^3.24.1"
   },
   "devDependencies": {

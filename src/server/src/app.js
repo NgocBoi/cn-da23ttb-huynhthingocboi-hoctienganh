@@ -8,6 +8,7 @@ import scenarioRoutes from './routes/scenarioRoutes.js';
 import sessionRoutes from './routes/sessionRoutes.js';
 import vocabularyRoutes from './routes/vocabularyRoutes.js';
 import dashboardRoutes from './routes/dashboardRoutes.js';
+import leaderboardRoutes from './routes/leaderboardRoutes.js';
 
 const app = express();
 
@@ -25,7 +26,7 @@ app.get('/api/health', (req, res) => {
     status: 'healthy',
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
-    service: 'SpeakingAI Backend API'
+    service: 'LinE Backend API'
   });
 });
 
@@ -37,6 +38,7 @@ app.use('/api/scenarios', scenarioRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/vocabularies', vocabularyRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/leaderboard', leaderboardRoutes);
 
 // Global Error Handler
 app.use(errorHandler);

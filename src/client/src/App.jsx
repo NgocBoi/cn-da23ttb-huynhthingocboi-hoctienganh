@@ -13,6 +13,7 @@ import DashboardPage from './pages/DashboardPage';
 import ScenariosPage from './pages/ScenariosPage';
 import VocabularyPage from './pages/VocabularyPage';
 import FlashcardsPage from './pages/FlashcardsPage';
+import LeaderboardPage from './pages/LeaderboardPage';
 import ChatPage from './pages/ChatPage';
 import AppShell from './components/layout/AppShell';
 
@@ -162,6 +163,16 @@ export default function App() {
                   <ProtectedRoute>
                     <AppShell>
                       <FlashcardsPage />
+                    </AppShell>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/leaderboard"
+                element={
+                  <ProtectedRoute>
+                    <AppShell>
+                      <LeaderboardPage />
                     </AppShell>
                   </ProtectedRoute>
                 }

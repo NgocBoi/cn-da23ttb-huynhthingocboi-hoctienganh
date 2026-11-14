@@ -3,7 +3,8 @@ import {
   createVocabularyService,
   updateVocabularyStatusService,
   deleteVocabularyService,
-  getDailyReviewService
+  getDailyReviewService,
+  deductHintXpService
 } from '../services/vocabularyService.js';
 
 export const getVocabularies = async (req, res, next) => {
@@ -81,6 +82,21 @@ export const getDailyReview = async (req, res, next) => {
     res.status(200).json({
       success: true,
       data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deductHintXp = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { vocabularyId } = req.body;
+    const result = await deductHintXpService(userId, { vocabularyId });
+    res.status(200).json({
+      success: true,
+      message: 'Đã trừ 7 XP khi mở gợi ý từ vựng',
+      data: result
     });
   } catch (error) {
     next(error);

@@ -391,7 +391,7 @@ export default function ChatPage() {
   };
 
   // Hàm cốt lõi gửi câu thoại (hỗ trợ cả từ Voice STT lẫn Gõ phím)
-  const executeSendMessage = async (textToSend, modeUsed) => {
+  const executeSendMessage = async (textToSend, modeUsed, retryMsg = null) => {
     const trimmed = textToSend.trim();
     if (!trimmed || isSending) return;
 
@@ -402,19 +402,27 @@ export default function ChatPage() {
     stt.clearError?.();
 
     const currentTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const clientMessageId = `client_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    // Khi gửi lại (retry) dùng lại clientMessageId cũ để server xử lý idempotent, không tạo trùng
+    const clientMessageId =
+      retryMsg?.clientMessageId ||
+      `client_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-    const newUserMsg = {
-      id: `msg_u_${Date.now()}`,
-      clientMessageId,
-      sender: 'user',
-      content: trimmed,
-      time: currentTime,
-      inputMode: modeUsed
-    };
-
-    setMessages((prev) => [...prev, newUserMsg]);
-    setInputValue('');
+    if (retryMsg) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === retryMsg.id ? { ...m, failed: false } : m))
+      );
+    } else {
+      const newUserMsg = {
+        id: `msg_u_${Date.now()}`,
+        clientMessageId,
+        sender: 'user',
+        content: trimmed,
+        time: currentTime,
+        inputMode: modeUsed
+      };
+      setMessages((prev) => [...prev, newUserMsg]);
+      setInputValue('');
+    }
     setIsSending(true);
     setShowHints(false);
 
@@ -441,10 +449,11 @@ export default function ChatPage() {
         }
         setIsSending(false);
 
-        // Kiểm tra xem đã đạt điều kiện hoàn thành hội thoại chưa
+        // Chỉ gợi ý và đếm ngược kết thúc khi AI chủ động báo hoàn thành (suggest_complete)
+        // VÀ câu thoại của AI không phải là một câu hỏi đang chờ người học trả lời
+        const aiIsAskingQuestion = (receivedAiMsg.content || '').trim().endsWith('?');
         const isSuggestedComplete =
-          data.conversationStatus === 'suggest_complete' ||
-          newCompletedCount >= totalObjectives;
+          data.conversationStatus === 'suggest_complete' && !aiIsAskingQuestion;
 
         if (isSuggestedComplete) {
           setCompletionSuggested(true);
@@ -464,64 +473,22 @@ export default function ChatPage() {
         return;
       }
     } catch (err) {
-      console.warn('[ChatPage] Dùng phản hồi mô phỏng tự nhiên:', err.message);
+      console.warn('[ChatPage] Gửi tin nhắn thất bại:', err.message);
     }
 
-    // Mô phỏng phản hồi thông minh nếu Backend offline
-    setTimeout(() => {
-      let simReply = "That's wonderful! Is there anything else I can get started for you?";
-      let simVocab = null;
-      let simTrans = "Tuyệt vời! Tôi có thể chuẩn bị thêm món nào khác cho bạn không?";
+    // KHÔNG tự bịa câu trả lời (tránh lệch kịch bản). Đánh dấu tin nhắn lỗi để người học gửi lại.
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.clientMessageId === clientMessageId && m.sender === 'user' ? { ...m, failed: true } : m
+      )
+    );
+    setIsSending(false);
+  };
 
-      const lower = trimmed.toLowerCase();
-      if (lower.includes('sweetener') || lower.includes('no') || lower.includes('yes') || lower.includes('sugar')) {
-        simReply = "No problem at all. Your total comes to $4.75. Would you like to pay with card or cash?";
-        simTrans = "Không thành vấn đề. Tổng cộng của bạn là $4.75. Bạn muốn thanh toán bằng thẻ hay tiền mặt?";
-        simVocab = {
-          word: 'receipt',
-          phonetic: "/rɪ'si:t/",
-          meaning: 'biên lai, hóa đơn thanh toán'
-        };
-      } else if (lower.includes('card') || lower.includes('cash') || lower.includes('pay')) {
-        simReply = "Payment successful! Here is your receipt and your fresh coffee. Have a fantastic day!";
-        simTrans = "Thanh toán thành công! Đây là biên lai và ly cà phê nóng hổi của bạn. Chúc bạn một ngày tốt lành!";
-      }
-
-      const simulatedAiMsg = {
-        id: `msg_ai_${Date.now()}`,
-        clientMessageId: `ai_${Date.now()}`,
-        sender: 'ai',
-        content: simReply,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        translation: simTrans,
-        vocabulary: simVocab
-      };
-
-      setMessages((prev) => [...prev, simulatedAiMsg]);
-      const nextCount = Math.min(totalObjectives, completedCount + 1);
-      setCompletedCount(nextCount);
-      setIsSending(false);
-
-      const isSimComplete =
-        simReply.includes('Have a fantastic day') ||
-        simReply.includes('Have a wonderful day') ||
-        nextCount >= totalObjectives;
-
-      if (isSimComplete) {
-        setCompletionSuggested(true);
-        setAutoEndCountdown(7);
-      }
-
-      if (autoPlayTTS && simulatedAiMsg.content) {
-        setTimeout(() => {
-          tts.speak({
-            id: simulatedAiMsg.id,
-            text: simulatedAiMsg.content,
-            speakRate: tts.rate
-          });
-        }, 350);
-      }
-    }, 900);
+  // Gửi lại tin nhắn bị lỗi
+  const handleRetryMessage = (msg) => {
+    if (!msg || isSending) return;
+    executeSendMessage(msg.content, msg.inputMode || 'text', msg);
   };
 
   // Submit từ ô Text input
@@ -988,6 +955,18 @@ export default function ChatPage() {
               ) : (
                 /* Thanh thao tác cho tin nhắn của người dùng: Nghe lại phát âm của câu người dùng & Lưu câu */
                 <div className="flex items-center space-x-3 text-xs text-gray-500 dark:text-gray-400 pt-0.5 pr-2 justify-end">
+                  {msg.failed && (
+                    <button
+                      type="button"
+                      onClick={() => handleRetryMessage(msg)}
+                      disabled={isSending}
+                      className="flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 font-bold hover:bg-rose-100 dark:hover:bg-rose-900/50 disabled:opacity-50 transition"
+                      title={isEnMode ? 'AI did not respond. Click to resend.' : 'AI chưa phản hồi. Bấm để gửi lại.'}
+                    >
+                      <span>⚠</span>
+                      <span>{isEnMode ? 'Not delivered • Retry' : 'Chưa gửi được • Gửi lại'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>

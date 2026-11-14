@@ -33,12 +33,16 @@ export const getUserSessionsApi = async (params = {}) => {
  * @param {Object} payload - { content, clientMessageId, inputMode, speechMetadata }
  */
 export const sendMessageApi = async (sessionId, { content, clientMessageId, inputMode = 'text', speechMetadata = null }) => {
-  const response = await api.post(`/sessions/${sessionId}/messages`, {
-    content,
-    clientMessageId,
-    inputMode,
-    speechMetadata
-  });
+  const response = await api.post(
+    `/sessions/${sessionId}/messages`,
+    {
+      content,
+      clientMessageId,
+      inputMode,
+      speechMetadata
+    },
+    { timeout: 45000 } // Không để người học chờ vô hạn (server tự fallback sau ~25s)
+  );
   return response.data;
 };
 

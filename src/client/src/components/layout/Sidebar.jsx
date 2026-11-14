@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Compass, BookMarked, Sparkles } from 'lucide-react';
+import { LayoutDashboard, Compass, BookMarked, Trophy } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 
 export default function Sidebar() {
@@ -22,21 +22,23 @@ export default function Sidebar() {
       label: t('nav.vocabulary'),
       icon: BookMarked,
     },
+    {
+      to: '/leaderboard',
+      label: t('nav.leaderboard'),
+      icon: Trophy,
+    },
   ];
 
   return (
     <aside className="hidden md:flex flex-col w-64 h-screen sticky top-0 bg-white dark:bg-gray-800 border-r border-gray-200/80 dark:border-gray-700/80 p-5 select-none z-30 transition-colors">
       {/* Brand Logo */}
-      <div className="flex items-center space-x-3 px-3 py-4 mb-6">
+      <div className="flex items-center space-x-3 px-3 py-2 mb-4">
         <div className="w-10 h-10 rounded-2xl bg-primary-600 flex items-center justify-center text-white font-black text-xl shadow-md shadow-primary-600/30">
-          S
+          L
         </div>
         <div>
           <span className="text-2xl font-black bg-gradient-to-r from-primary-600 to-emerald-500 bg-clip-text text-transparent leading-none block">
-            SpeakingAI
-          </span>
-          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mt-0.5">
-            English Practice
+            LinE
           </span>
         </div>
       </div>

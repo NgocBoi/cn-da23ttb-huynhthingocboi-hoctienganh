@@ -133,7 +133,7 @@ export default function OnboardingPage() {
                   Mục tiêu luyện nói tiếng Anh chính của bạn là gì?
                 </h1>
                 <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-1">
-                  SpeakingAI sẽ ưu tiên gợi ý các tình huống thực tế sát nhất với nhu cầu của bạn.
+                  LinE sẽ ưu tiên gợi ý các tình huống thực tế sát nhất với nhu cầu của bạn.
                 </p>
               </div>
 

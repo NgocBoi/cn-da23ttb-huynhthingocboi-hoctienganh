@@ -92,7 +92,7 @@ export const getVocabulariesService = async (
 };
 
 export const createVocabularyService = async (userId, data) => {
-  const { word, phonetic, meaning, exampleSentence, scenarioId, collectionName } = data;
+  const { word, phonetic, partOfSpeech, meaning, exampleSentence, scenarioId, collectionName } = data;
 
   const cleanWord = word.trim();
   const existing = await Vocabulary.findOne({
@@ -103,6 +103,7 @@ export const createVocabularyService = async (userId, data) => {
   if (existing) {
     existing.meaning = meaning || existing.meaning;
     existing.phonetic = phonetic || existing.phonetic;
+    if (partOfSpeech !== undefined) existing.partOfSpeech = partOfSpeech;
     existing.exampleSentence = exampleSentence || existing.exampleSentence;
     if (scenarioId) existing.scenarioId = scenarioId;
     if (collectionName !== undefined) existing.collectionName = collectionName;
@@ -114,6 +115,7 @@ export const createVocabularyService = async (userId, data) => {
     userId,
     word: cleanWord,
     phonetic: phonetic?.trim() || '',
+    partOfSpeech: partOfSpeech?.trim() || '',
     meaning: meaning?.trim() || 'Từ vựng lưu từ ngữ cảnh hội thoại',
     exampleSentence: exampleSentence?.trim() || '',
     scenarioId: scenarioId || null,
@@ -205,4 +207,40 @@ export const getDailyReviewService = async (userId, limit = 10) => {
     .limit(safeLimit);
 
   return dueVocabs;
+};
+
+/**
+ * Trừ 7 điểm XP khi người học yêu cầu mở gợi ý trong bài tập điền từ ngữ cảnh
+ */
+export const deductHintXpService = async (
+  userId,
+  { vocabularyId, reason = 'Mở gợi ý từ vựng trong bài tập điền từ Flashcard' } = {}
+) => {
+  const user = await User.findById(userId);
+  if (!user) {
+    throw new Error('Người dùng không tồn tại');
+  }
+
+  const penalty = 7;
+  const currentXp = user.xp || 0;
+  user.xp = Math.max(0, currentXp - penalty);
+  await user.save();
+
+  try {
+    await XPTransaction.create({
+      userId,
+      eventKey: `hint_penalty:${userId}:${vocabularyId || Date.now()}:${Date.now()}`,
+      transactionType: 'hint_penalty',
+      amount: -penalty,
+      reason
+    });
+  } catch (err) {
+    console.warn('[deductHintXpService] Không thể ghi nhận giao dịch XPTransaction:', err.message);
+  }
+
+  return {
+    success: true,
+    deductedXp: penalty,
+    remainingXp: user.xp
+  };
 };

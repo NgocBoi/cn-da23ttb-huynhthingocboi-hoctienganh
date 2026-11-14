@@ -26,6 +26,6 @@ connectDB().then(async () => {
 });
 
 app.listen(PORT, () => {
-  console.log(`[SpeakingAI Server] running on http://localhost:${PORT} in ${process.env.NODE_ENV || 'development'} mode`);
+  console.log(`[LinE Server] running on http://localhost:${PORT} in ${process.env.NODE_ENV || 'development'} mode`);
 });
 
