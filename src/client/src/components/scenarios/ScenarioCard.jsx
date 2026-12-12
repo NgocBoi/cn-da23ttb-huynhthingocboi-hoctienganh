@@ -1,23 +1,17 @@
 import React, { useState } from 'react';
 import { Languages } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
+import {
+  getScenarioCategoryLabel,
+  getScenarioCategoryFallbackImage
+} from '../../utils/scenarioCategories';
 
 export default function ScenarioCard({ scenario, onSelect }) {
   const { language } = useLanguage();
   const isEnMode = language === 'en';
   const [showViDesc, setShowViDesc] = useState(false);
 
-  // Chuẩn hóa tên danh mục và icon theo ngôn ngữ
-  const categoryLabelMap = {
-    'Daily Life': isEnMode ? 'Daily Life' : 'Đời sống',
-    Travel: isEnMode ? 'Travel' : 'Du lịch',
-    Work: isEnMode ? 'Work' : 'Công việc'
-  };
-
-  const categoryName =
-    categoryLabelMap[scenario.category] ||
-    scenario.category ||
-    (isEnMode ? 'Topic' : 'Chủ đề');
+  const categoryName = getScenarioCategoryLabel(scenario.category, isEnMode);
   const categoryIcon = scenario.icon || '💬';
 
   // Màu sắc badge CEFR hiện đại theo hệ thống
@@ -35,11 +29,7 @@ export default function ScenarioCard({ scenario, onSelect }) {
   const cardImage =
     scenario.imageUrl ||
     scenario.image ||
-    (scenario.category === 'Travel'
-      ? 'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?w=600&auto=format&fit=crop&q=80'
-      : scenario.category === 'Work'
-      ? 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=600&auto=format&fit=crop&q=80'
-      : 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=600&auto=format&fit=crop&q=80');
+    getScenarioCategoryFallbackImage(scenario.category);
 
   const displayDescription = isEnMode
     ? showViDesc
@@ -83,26 +73,6 @@ export default function ScenarioCard({ scenario, onSelect }) {
           <h3 className="font-bold text-base text-[#0f172a] dark:text-gray-100 leading-snug line-clamp-1 group-hover:text-primary-600 dark:group-hover:text-primary-400 transition-colors">
             {scenario.title}
           </h3>
-
-          {/* Nút chủ động xem bản dịch tiếng Việt khi ở English Mode */}
-          {isEnMode && scenario.contextDescriptionVi && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowViDesc((prev) => !prev);
-              }}
-              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border shrink-0 flex items-center space-x-1 transition ${
-                showViDesc
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                  : 'bg-gray-50 dark:bg-gray-700/70 text-gray-500 dark:text-gray-300 border-gray-200 dark:border-gray-600 hover:border-emerald-500'
-              }`}
-              title="Toggle Vietnamese translation"
-            >
-              <Languages className="w-3 h-3" />
-              <span>{showViDesc ? 'EN' : 'VI'}</span>
-            </button>
-          )}
         </div>
 
         {/* 3. MÔ TẢ TỰ NHIÊN RÕ RÀNG */}
@@ -110,9 +80,6 @@ export default function ScenarioCard({ scenario, onSelect }) {
           {displayDescription}
         </p>
       </div>
-
-      {/* Đường gạch đáy mờ nhẹ tinh tế */}
-      <div className="w-full h-px bg-gray-100 dark:bg-gray-700/60 mt-4" />
     </div>
   );
 }

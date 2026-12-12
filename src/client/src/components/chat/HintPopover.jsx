@@ -1,79 +1,91 @@
-import React, { useState } from 'react';
-import {
-  Lightbulb,
-  Volume2,
-  RefreshCw,
-  X,
-  Sparkles,
-  ArrowUpRight,
-  Plus,
-  Check,
-  Languages
-} from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Volume2, RefreshCw, X, Plus, Check } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { getScenarioJourneyContent } from '../../utils/journeyContent';
 
 /**
- * Component: HintPopover (Task 3.3)
- * Hiển thị gợi ý từ khóa, mẹo giao tiếp và câu trả lời mẫu theo ngữ cảnh câu hỏi AI mới nhất.
- * Ở English Mode, ẩn nghĩa/bản dịch mặc định và cung cấp nút xem bản dịch chủ động.
+ * Component: HintPopover
+ * Chỉ gợi ý Từ vựng và Cấu trúc câu mẫu để người học tự ghép câu trả lời.
  */
 export default function HintPopover({
   isOpen,
   loading,
   hintData,
+  scenario,
   onClose,
   onRefresh,
-  onUseSample,
   onSpeak,
   onSaveVocab,
   savedVocabs = new Set()
 }) {
   const { language } = useLanguage();
   const isEnMode = language === 'en';
-  const [showTranslations, setShowTranslations] = useState(false);
+  const text = (vi, en) => (isEnMode ? en : vi);
+
+  const scenarioContent = useMemo(() => getScenarioJourneyContent(scenario), [scenario]);
 
   if (!isOpen) return null;
 
-  const keywords = hintData?.keywords || [];
-  const sampleResponses = hintData?.sampleResponses || [];
-  const explanation = hintData?.explanation || '';
-  const shouldShowMeaning = !isEnMode || showTranslations;
+  const keywords =
+    Array.isArray(hintData?.keywords) && hintData.keywords.length > 0
+      ? hintData.keywords.slice(0, 4)
+      : scenarioContent.vocabularies.slice(0, 4).map((v) => ({
+          phrase: v.word,
+          meaning: v.meaning
+        }));
+
+  const patterns =
+    Array.isArray(hintData?.patterns) && hintData.patterns.length > 0
+      ? hintData.patterns.slice(0, 3)
+      : scenarioContent.patterns.slice(0, 3).map((p) => ({
+          structure: p.structure,
+          purpose: isEnMode ? p.purposeEn || p.purpose : p.purpose
+        }));
+
+  const renderHighlightedStructure = (structure = '') => {
+    const parts = String(structure).split(/(\[[^\]]+\])/g);
+    return parts.map((part, idx) =>
+      part.startsWith('[') && part.endsWith(']') ? (
+        <span
+          key={idx}
+          className="mx-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-sans font-bold text-xs"
+        >
+          {part}
+        </span>
+      ) : (
+        <span key={idx}>{part}</span>
+      )
+    );
+  };
 
   return (
-    <div className="absolute bottom-full mb-3 left-0 right-0 sm:left-4 sm:right-auto sm:w-[480px] max-h-[70vh] overflow-y-auto rounded-3xl bg-white dark:bg-gray-800 border border-amber-200/90 dark:border-amber-800/60 shadow-2xl p-4 sm:p-5 space-y-4 z-40 animate-fadeIn">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-gray-100 dark:border-gray-700/80">
-        <div className="flex items-center space-x-2">
-          <div className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-950/80 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-            <Lightbulb className="w-4 h-4" />
-          </div>
-          <div>
-            <h4 className="text-xs sm:text-sm font-extrabold text-gray-900 dark:text-white">
-              {isEnMode ? 'Contextual Response Hints' : 'Gợi ý phản hồi theo ngữ cảnh'}
-            </h4>
-            {explanation && !loading && shouldShowMeaning && (
-              <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 leading-snug">
-                {explanation}
-              </p>
-            )}
-          </div>
-        </div>
+    <div
+      data-hint-popover="true"
+      className="absolute bottom-full mb-3 left-0 right-0 sm:left-4 sm:right-auto sm:w-[460px] max-h-[70vh] overflow-y-auto rounded-3xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-2xl p-4 space-y-3.5 z-40 animate-fadeIn"
+    >
+      {/* Header tối giản */}
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100 dark:border-gray-700/80">
+        <h4 className="text-xs sm:text-sm font-extrabold text-gray-900 dark:text-white">
+          {text('Gợi ý trả lời', 'Response Hints')}
+        </h4>
 
-        <div className="flex items-center space-x-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={loading}
-            className="p-2 rounded-xl border border-gray-200 dark:border-gray-700 text-gray-500 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-gray-50 dark:hover:bg-gray-750 transition"
-            title={isEnMode ? 'Refresh AI hints' : 'Làm mới gợi ý từ AI'}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-amber-500' : ''}`} />
-          </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              className="p-1.5 rounded-full border border-gray-200 dark:border-gray-700 text-gray-500 hover:text-emerald-600 transition cursor-pointer"
+              title={text('Làm mới gợi ý', 'Refresh hints')}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-emerald-500' : ''}`} />
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl border border-gray-200 dark:border-gray-700 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-750 transition"
-            title={isEnMode ? 'Close hints (Key H)' : 'Đóng gợi ý (Phím H)'}
+            className="p-1.5 rounded-full border border-gray-200 dark:border-gray-700 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition cursor-pointer"
+            title={text('Đóng', 'Close')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -81,114 +93,91 @@ export default function HintPopover({
       </div>
 
       {loading ? (
-        <div className="py-6 flex items-center justify-center space-x-2.5 text-xs font-semibold text-gray-500 dark:text-gray-400">
-          <RefreshCw className="w-4 h-4 animate-spin text-amber-500" />
-          <span>
-            {isEnMode
-              ? 'AI is analyzing context to generate helpful hints...'
-              : 'AI đang phân tích ngữ cảnh để tạo gợi ý phù hợp...'}
-          </span>
+        <div className="py-5 flex items-center justify-center space-x-2 text-xs font-semibold text-gray-500">
+          <RefreshCw className="w-4 h-4 animate-spin text-emerald-500" />
+          <span>{text('Đang tải gợi ý...', 'Loading hints...')}</span>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-          {/* Cột 1: Từ khóa hữu ích (Keywords) */}
-          <div className="md:col-span-5 space-y-2">
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400 flex items-center space-x-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{isEnMode ? 'Suggested Keywords' : 'Từ khóa gợi ý'}</span>
-            </div>
+        <div className="space-y-3.5">
+          {/* 1. TỪ VỰNG GỢI Ý */}
+          <div className="space-y-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400 block">
+              {text('Từ vựng gợi ý', 'Suggested Vocabulary')}
+            </span>
 
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {keywords.map((kw, idx) => {
                 const isSaved = savedVocabs.has(kw.phrase);
                 return (
                   <div
                     key={idx}
-                    className="p-2.5 rounded-2xl bg-amber-50/60 dark:bg-gray-900/60 border border-amber-200/60 dark:border-gray-700 flex items-center justify-between gap-2 text-xs"
+                    className="p-2.5 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200/70 dark:border-gray-700/70 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center space-x-1.5">
-                        <strong className="font-bold text-gray-900 dark:text-white truncate">
-                          {kw.phrase}
-                        </strong>
-                        <button
-                          type="button"
-                          onClick={() => onSpeak && onSpeak(`hint_kw_${idx}`, kw.phrase)}
-                          className="p-1 rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-100/80 dark:hover:bg-gray-800 transition shrink-0"
-                          title={isEnMode ? 'Listen pronunciation' : 'Nghe phát âm'}
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      {shouldShowMeaning && kw.meaning && (
-                        <p className="text-[11px] text-gray-600 dark:text-gray-400 truncate mt-0.5">
+                      <p className="text-xs font-extrabold text-gray-900 dark:text-white truncate">
+                        {kw.phrase}
+                      </p>
+                      {!isEnMode && kw.meaning && (
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate">
                           {kw.meaning}
                         </p>
                       )}
                     </div>
 
-                    {onSaveVocab && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSaveVocab({
-                            word: kw.phrase,
-                            meaning: kw.meaning
-                          })
-                        }
-                        className={`px-2 py-1 rounded-xl border text-[11px] font-bold transition flex items-center space-x-1 shrink-0 ${
-                          isSaved
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
-                            : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-emerald-500 hover:text-emerald-600'
-                        }`}
-                        title={isEnMode ? 'Save to vocabulary' : 'Lưu cụm từ này vào sổ từ vựng'}
-                      >
-                        {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                        <span>{isSaved ? (isEnMode ? 'Saved' : 'Đã lưu') : isEnMode ? 'Save' : 'Lưu'}</span>
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onSpeak && (
+                        <button
+                          type="button"
+                          onClick={() => onSpeak(`hint_kw_${idx}`, kw.phrase)}
+                          className="p-1.5 rounded-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 hover:text-emerald-600 cursor-pointer"
+                          title={text('Nghe', 'Listen')}
+                        >
+                          <Volume2 className="w-3 h-3" />
+                        </button>
+                      )}
+                      {onSaveVocab && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSaveVocab({ word: kw.phrase, meaning: kw.meaning || '' })
+                          }
+                          className={`p-1.5 rounded-full border transition cursor-pointer ${
+                            isSaved
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-500 hover:text-emerald-600'
+                          }`}
+                          title={isSaved ? text('Đã lưu', 'Saved') : text('Lưu từ', 'Save word')}
+                        >
+                          {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
             </div>
           </div>
 
-          {/* Cột 2: Câu trả lời mẫu (Sample Responses) */}
-          <div className="md:col-span-7 space-y-2">
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-              {isEnMode ? 'Natural Sample Responses' : 'Câu trả lời mẫu tự nhiên'}
-            </div>
+          {/* 2. CẤU TRÚC CÂU MẪU */}
+          <div className="space-y-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 block">
+              {text('Cấu trúc câu mẫu', 'Sentence Patterns')}
+            </span>
 
             <div className="space-y-2">
-              {sampleResponses.map((sample, idx) => (
+              {patterns.map((p, idx) => (
                 <div
                   key={idx}
-                  className="p-3 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200/80 dark:border-gray-700 flex items-center justify-between gap-3 text-xs group hover:border-emerald-400 transition"
+                  className="p-3 rounded-2xl bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/50 space-y-1"
                 >
-                  <p className="text-gray-800 dark:text-gray-200 font-medium leading-relaxed">
-                    "{sample}"
+                  <p className="text-xs sm:text-sm font-mono font-bold text-gray-900 dark:text-white leading-relaxed">
+                    {renderHighlightedStructure(p.structure)}
                   </p>
-
-                  <div className="flex items-center space-x-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onSpeak && onSpeak(`hint_sample_${idx}`, sample)}
-                      className="p-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:text-emerald-600 hover:border-emerald-400 transition"
-                      title={isEnMode ? 'Listen sample (TTS)' : 'Nghe câu mẫu (TTS)'}
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onUseSample && onUseSample(sample)}
-                      className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center space-x-1 shadow-xs transition"
-                      title={isEnMode ? 'Use this response' : 'Điền câu mẫu này vào ô trả lời'}
-                    >
-                      <span>{isEnMode ? 'Use' : 'Dùng câu'}</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  {p.purpose && (
+                    <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                      {p.purpose}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>

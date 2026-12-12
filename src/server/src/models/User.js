@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { getEffectiveStreakDays } from '../utils/streakUtils.js';
 
 const userSchema = new mongoose.Schema(
   {
@@ -20,6 +21,10 @@ const userSchema = new mongoose.Schema(
         'Định dạng email không hợp lệ'
       ]
     },
+    avatarUrl: {
+      type: String,
+      default: ''
+    },
     passwordHash: {
       type: String,
       required: [true, 'Mật khẩu không được để trống']
@@ -37,6 +42,39 @@ const userSchema = new mongoose.Schema(
     hasCompletedPlacement: {
       type: Boolean,
       default: false
+    },
+    onboardingProfile: {
+      completed: {
+        type: Boolean,
+        default: false
+      },
+      focusSkills: {
+        type: [String],
+        default: []
+      },
+      favoriteTopics: {
+        type: [String],
+        default: []
+      },
+      selfAssessedLevel: {
+        type: String,
+        default: ''
+      },
+      dailyGoalMinutes: {
+        type: Number,
+        default: 15,
+        min: 5,
+        max: 120
+      },
+      supportPreset: {
+        aiSpeed: { type: Number, default: 1.0 },
+        hintMode: { type: String, default: 'keywords' },
+        enableSurprise: { type: Boolean, default: false }
+      },
+      completedAt: {
+        type: Date,
+        default: null
+      }
     },
     xp: {
       type: Number,
@@ -63,6 +101,32 @@ const userSchema = new mongoose.Schema(
         enum: ['vi', 'en'],
         default: 'vi'
       }
+    },
+    role: {
+      type: String,
+      enum: ['user', 'admin'],
+      default: 'user',
+      index: true
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+      index: true
+    },
+    lockedAt: {
+      type: Date,
+      default: null
+    },
+    lockReason: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: ''
+    },
+    lockedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
     }
   },
   {
@@ -79,6 +143,9 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
 userSchema.methods.toPublicJSON = function () {
   const userObject = this.toObject();
   delete userObject.passwordHash;
+  userObject.role = userObject.role || 'user';
+  userObject.isActive = userObject.isActive !== false;
+  userObject.streakDays = getEffectiveStreakDays(userObject);
   return userObject;
 };
 

@@ -26,7 +26,8 @@ const xpTransactionSchema = new mongoose.Schema(
         'voice_bonus',
         'vocab_saved',
         'vocab_mastered',
-        'hint_penalty'
+        'hint_penalty',
+        'game_reward'
       ]
     },
     amount: {

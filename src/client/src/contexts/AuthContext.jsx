@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { loginApi, registerApi, getMeApi } from '../services/authService';
+import { loginApi, adminLoginApi, registerApi, getMeApi } from '../services/authService';
 
 const AuthContext = createContext(null);
 
@@ -44,6 +44,18 @@ export const AuthProvider = ({ children }) => {
     return newUser;
   };
 
+  const adminLogin = async (email, password) => {
+    const res = await adminLoginApi({ email, password });
+    const { token: newToken, user: newUser } = res.data;
+
+    setToken(newToken);
+    setUser(newUser);
+    localStorage.setItem('speaking_ai_token', newToken);
+    localStorage.setItem('speaking_ai_user', JSON.stringify(newUser));
+
+    return newUser;
+  };
+
   const register = async (fullName, email, password) => {
     const res = await registerApi({ fullName, email, password });
     const { token: newToken, user: newUser } = res.data;
@@ -78,6 +90,7 @@ export const AuthProvider = ({ children }) => {
     loading,
     isAuthenticated: !!token && !!user,
     login,
+    adminLogin,
     register,
     logout,
     updateUser,

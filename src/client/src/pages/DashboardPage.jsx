@@ -12,45 +12,114 @@ import {
   Sparkles,
   Volume2,
   Languages,
-  Trophy
+  Trophy,
+  ChevronLeft,
+  ChevronRight,
+  Calendar
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { getDashboardSummaryApi } from '../services/dashboardService';
-import { startSessionApi } from '../services/sessionService';
+import { startSessionApi, flushPendingTimeBatchesApi } from '../services/sessionService';
 import { DEFAULT_SCENARIOS } from '../utils/defaultScenarios';
+import { getScenarioCoverImage } from '../utils/journeyContent';
 import ScenarioCard from '../components/scenarios/ScenarioCard';
 import ScenarioPreviewModal from '../components/scenarios/ScenarioPreviewModal';
 import ConversationPreparingOverlay from '../components/chat/ConversationPreparingOverlay';
+import {
+  clearScenarioProgress,
+  getScenarioProgress,
+  saveScenarioProgress
+} from '../utils/learningProgressStorage';
+
+const getVietnamTodayDateString = () => {
+  const vnTime = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return vnTime.toISOString().split('T')[0];
+};
+
+const addDaysToDateStr = (dateStr, days) => {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
+  utc.setUTCDate(utc.getUTCDate() + days);
+  return utc.toISOString().split('T')[0];
+};
+
+const getMondayStrForDate = (dateStr) => {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  if (!y || !m || !d) return getVietnamTodayDateString();
+  const utc = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
+  const day = utc.getUTCDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  utc.setUTCDate(utc.getUTCDate() + diff);
+  return utc.toISOString().split('T')[0];
+};
+
+const formatDateShortVi = (dateStr, withYear = false) => {
+  const [y, m, d] = String(dateStr || '').split('-');
+  if (!y || !m || !d) return '';
+  return withYear ? `${d}/${m}/${y}` : `${d}/${m}`;
+};
 
 export default function DashboardPage() {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const { language, t } = useLanguage();
   const isEnMode = language === 'en';
   const navigate = useNavigate();
 
+  const todayDateStr = getVietnamTodayDateString();
+  const currentWeekMonday = getMondayStrForDate(todayDateStr);
+
   const [loading, setLoading] = useState(true);
+  const [loadingWeekStats, setLoadingWeekStats] = useState(false);
   const [dashboardData, setDashboardData] = useState(null);
+  const [selectedWeekMonday, setSelectedWeekMonday] = useState(currentWeekMonday);
+  const [showWeekPicker, setShowWeekPicker] = useState(false);
   const [previewScenario, setPreviewScenario] = useState(null);
   const [preparingScenario, setPreparingScenario] = useState(null);
   const [startingHero, setStartingHero] = useState(false);
   const [showHeroVi, setShowHeroVi] = useState(false);
+  const weekPickerRef = useRef(null);
 
-  // Tải dữ liệu tổng quan từ cơ sở dữ liệu
+  // Đóng popover chọn lịch khi click ra ngoài
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (weekPickerRef.current && !weekPickerRef.current.contains(e.target)) {
+        setShowWeekPicker(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  // Tải dữ liệu tổng quan từ cơ sở dữ liệu theo tuần được chọn (mặc định tuần hiện tại)
   useEffect(() => {
     let isMounted = true;
 
     const fetchDashboard = async () => {
       try {
-        setLoading(true);
-        const res = await getDashboardSummaryApi();
+        setLoadingWeekStats(true);
+        await flushPendingTimeBatchesApi().catch(() => {});
+        const res = await getDashboardSummaryApi({ weekStart: selectedWeekMonday });
         if (isMounted && res?.data) {
           setDashboardData(res.data);
+          if (
+            res.data.user &&
+            updateUser &&
+            (res.data.user.streakDays !== user?.streakDays || res.data.user.xp !== user?.xp)
+          ) {
+            updateUser({
+              streakDays: res.data.user.streakDays,
+              xp: res.data.user.xp
+            });
+          }
         }
       } catch (err) {
         console.warn('Sử dụng dữ liệu mặc định cho Dashboard:', err.message);
       } finally {
-        if (isMounted) setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+          setLoadingWeekStats(false);
+        }
       }
     };
 
@@ -59,7 +128,7 @@ export default function DashboardPage() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [selectedWeekMonday]);
 
   // Chuẩn bị dữ liệu Hero Lesson (ưu tiên phiên dở dang từ DB, nếu không có thì đề xuất bài mới)
   const defaultHeroScenario = DEFAULT_SCENARIOS[0];
@@ -83,14 +152,7 @@ export default function DashboardPage() {
   const heroCategoryName =
     categoryLabelMap[heroScenario?.category] || heroScenario?.category || 'Đời sống';
 
-  const heroCoverImage =
-    heroScenario?.imageUrl ||
-    heroScenario?.image ||
-    (heroScenario?.category === 'Travel'
-      ? 'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?w=800&auto=format&fit=crop&q=80'
-      : heroScenario?.category === 'Work'
-      ? 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=800&auto=format&fit=crop&q=80'
-      : 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800&auto=format&fit=crop&q=80');
+  const heroCoverImage = getScenarioCoverImage(heroScenario);
 
   // Dữ liệu thống kê tuần này từ DB
   const nowDay = new Date().getDay();
@@ -132,8 +194,12 @@ export default function DashboardPage() {
   // Xử lý nhấn vào bài học trên Hero Card
   const handleHeroAction = async () => {
     if (heroLesson.sessionId && heroLesson.status === 'in_progress') {
-      setPreparingScenario(heroScenario);
-      navigate(`/sessions/${heroLesson.sessionId}/chat`);
+      navigate(`/sessions/${heroLesson.sessionId}/chat`, { state: { scenario: heroScenario } });
+      return;
+    }
+    const saved = getScenarioProgress(user, heroScenario);
+    if (saved) {
+      handleResumePractice(heroScenario, saved);
       return;
     }
     await handleStartPractice(heroScenario);
@@ -147,9 +213,24 @@ export default function DashboardPage() {
     setPreparingScenario(null);
   };
 
-  // Bắt đầu luyện tập từ Modal hoặc nút
-  const handleStartPractice = async (scenario) => {
+  const handleResumePractice = (scenario, savedProgress) => {
+    setPreviewScenario(null);
+    const targetSessionId =
+      savedProgress?.sessionId || scenario?.slug || scenario?._id || 'demo';
+    navigate(`/sessions/${targetSessionId}/chat`, {
+      state: { scenario, resumeProgress: savedProgress }
+    });
+  };
+
+  // Bắt đầu luyện tập từ Modal hoặc nút (khóa chống bấm nhiều lần)
+  const handleStartPractice = async (scenario, options = {}) => {
+    if (startingHero) return;
     isCancelledRef.current = false;
+
+    if (options.forceRestart) {
+      clearScenarioProgress(user, scenario);
+    }
+
     try {
       setStartingHero(true);
       setPreparingScenario(scenario);
@@ -162,15 +243,35 @@ export default function DashboardPage() {
         cefrLevel: scenario.cefrLevel
       });
       if (isCancelledRef.current) return;
-      const sessionId = res?.data?.session?._id;
-      if (sessionId) {
-        navigate(`/sessions/${sessionId}/chat`, { state: { scenario } });
-      } else {
-        navigate(`/sessions/${scenario.slug || scenario._id || 'demo'}/chat`, { state: { scenario } });
-      }
+      const sessionId = res?.data?.session?._id || `${scenario.slug || scenario._id || 'demo'}`;
+
+      saveScenarioProgress(user, scenario, {
+        sessionId,
+        currentPhase: 'vocab',
+        currentVocabIndex: 0,
+        viewedVocabWords: [],
+        currentPatternIndex: 0,
+        learnedPatterns: [],
+        messages: res?.data?.session?.messages || []
+      });
+
+      navigate(`/sessions/${sessionId}/chat`, {
+        state: { scenario, forceRestart: Boolean(options.forceRestart) }
+      });
     } catch (err) {
       if (isCancelledRef.current) return;
-      navigate(`/sessions/${scenario.slug || scenario._id || 'demo'}/chat`, { state: { scenario } });
+      const fallbackId = `${scenario.slug || scenario._id || 'demo'}`;
+      saveScenarioProgress(user, scenario, {
+        sessionId: fallbackId,
+        currentPhase: 'vocab',
+        currentVocabIndex: 0,
+        viewedVocabWords: [],
+        currentPatternIndex: 0,
+        learnedPatterns: []
+      });
+      navigate(`/sessions/${fallbackId}/chat`, {
+        state: { scenario, forceRestart: Boolean(options.forceRestart) }
+      });
     } finally {
       setStartingHero(false);
       setPreparingScenario(null);
@@ -214,15 +315,15 @@ export default function DashboardPage() {
         {/* Cột trái: Chỉ hiển thị hình ảnh tình huống */}
         <div
           onClick={handleHeroAction}
-          className="lg:col-span-5 relative h-44 sm:h-48 lg:h-[210px] bg-gray-100 dark:bg-gray-750 overflow-hidden cursor-pointer group"
+          className="lg:col-span-5 relative h-44 sm:h-48 lg:h-full lg:min-h-[210px] bg-gray-100 dark:bg-gray-750 overflow-hidden cursor-pointer group"
         >
           <img
             src={heroCoverImage}
             alt={heroScenario?.title}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+            className="w-full h-full lg:absolute lg:inset-0 object-cover object-center group-hover:scale-105 transition-transform duration-500"
           />
         </div>
-
+        
         {/* Cột phải: Thông tin bài học & Thanh tiến độ */}
         <div className="lg:col-span-7 p-5 sm:p-6 flex flex-col justify-between space-y-3">
           <div className="space-y-2">
@@ -304,13 +405,12 @@ export default function DashboardPage() {
                   <span>
                     {heroLesson.sessionId && heroLesson.status === 'in_progress'
                       ? isEnMode
-                        ? 'Continue lesson'
-                        : 'Tiếp tục bài học'
+                        ? 'Continue'
+                        : 'Tiếp tục'
                       : isEnMode
-                      ? 'Start speaking'
-                      : 'Bắt đầu luyện nói'}
+                      ? 'Start'
+                      : 'Bắt đầu'}
                   </span>
-                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -318,22 +418,175 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* 3. THỐNG KÊ HỌC TẬP TUẦN NÀY (3 THẺ THEO BỐ CỤC) */}
+      {/* 3. THỐNG KÊ HỌC TẬP THEO TUẦN (ĐIỀU HƯỚNG TUẦN TRƯỚC / TUẦN SAU / CHỌN LỊCH) */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center space-x-2">
             <BarChart3 className="w-5 h-5 text-primary-600 dark:text-primary-400" />
             <h2 className="text-lg font-extrabold text-gray-900 dark:text-white">
-              {isEnMode ? 'Weekly Learning Statistics' : 'Thống kê học tập tuần này'}
+              {selectedWeekMonday === currentWeekMonday
+                ? isEnMode
+                  ? 'Weekly Learning Statistics'
+                  : 'Thống kê học tập tuần này'
+                : isEnMode
+                ? 'Weekly Learning Statistics'
+                : 'Thống kê học tập'}
             </h2>
           </div>
 
-          <span className="px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/70 dark:border-emerald-800/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-            {isEnMode ? 'This week' : 'Tuần này'}
-          </span>
+          {/* Cụm điều khiển chuyển tuần & chọn tuần bất kỳ */}
+          {(() => {
+            const isViewingCurrentWeek = selectedWeekMonday >= currentWeekMonday;
+            const lastWeekMonday = addDaysToDateStr(currentWeekMonday, -7);
+            const isViewingLastWeek = selectedWeekMonday === lastWeekMonday;
+            const sundayStr = addDaysToDateStr(selectedWeekMonday, 6);
+            const sameYear =
+              selectedWeekMonday.slice(0, 4) === currentWeekMonday.slice(0, 4);
+            const dateRangeLabel = `${formatDateShortVi(selectedWeekMonday)} - ${formatDateShortVi(
+              sundayStr,
+              !sameYear
+            )}`;
+
+            const mainWeekLabel = isViewingCurrentWeek
+              ? isEnMode
+                ? `This week (${dateRangeLabel})`
+                : `Tuần này (${dateRangeLabel})`
+              : isViewingLastWeek
+              ? isEnMode
+                ? `Last week (${dateRangeLabel})`
+                : `Tuần trước (${dateRangeLabel})`
+              : dateRangeLabel;
+
+            return (
+              <div ref={weekPickerRef} className="relative flex items-center gap-1.5">
+                <div className="flex items-center rounded-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-1 shadow-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowWeekPicker(false);
+                      setSelectedWeekMonday((prev) => addDaysToDateStr(prev, -7));
+                    }}
+                    className="w-7 h-7 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 flex items-center justify-center transition cursor-pointer"
+                    title={isEnMode ? 'Previous week' : 'Tuần trước'}
+                    aria-label={isEnMode ? 'Previous week' : 'Tuần trước'}
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowWeekPicker((prev) => !prev)}
+                    className="px-2.5 py-1 rounded-full text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 transition flex items-center gap-1.5 cursor-pointer"
+                    title={isEnMode ? 'Pick any week' : 'Chọn tuần bất kỳ'}
+                  >
+                    <Calendar className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>{mainWeekLabel}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isViewingCurrentWeek}
+                    onClick={() => {
+                      if (isViewingCurrentWeek) return;
+                      setShowWeekPicker(false);
+                      setSelectedWeekMonday((prev) => {
+                        const next = addDaysToDateStr(prev, 7);
+                        return next > currentWeekMonday ? currentWeekMonday : next;
+                      });
+                    }}
+                    className={`w-7 h-7 rounded-full flex items-center justify-center transition ${
+                      isViewingCurrentWeek
+                        ? 'text-gray-300 dark:text-gray-600 cursor-not-allowed'
+                        : 'hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 cursor-pointer'
+                    }`}
+                    title={
+                      isViewingCurrentWeek
+                        ? isEnMode
+                          ? 'Cannot select future week'
+                          : 'Không thể chọn tuần tương lai'
+                        : isEnMode
+                        ? 'Next week'
+                        : 'Tuần tiếp theo'
+                    }
+                    aria-label={isEnMode ? 'Next week' : 'Tuần tiếp theo'}
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Popover chọn tuần bất kỳ (giới hạn max = hôm nay, không chọn tuần tương lai) */}
+                {showWeekPicker && (
+                  <div className="absolute right-0 top-full mt-2 z-30 w-64 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-4 shadow-xl space-y-3 text-xs animate-fadeIn">
+                    <div className="font-bold text-gray-900 dark:text-white">
+                      {isEnMode ? 'Select a week' : 'Chọn tuần bất kỳ'}
+                    </div>
+                    <input
+                      type="date"
+                      max={todayDateStr}
+                      value={selectedWeekMonday}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        const pickedMonday = getMondayStrForDate(val);
+                        setSelectedWeekMonday(
+                          pickedMonday > currentWeekMonday ? currentWeekMonday : pickedMonday
+                        );
+                        setShowWeekPicker(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-white font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedWeekMonday(currentWeekMonday);
+                          setShowWeekPicker(false);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                          isViewingCurrentWeek
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-emerald-50'
+                        }`}
+                      >
+                        {isEnMode ? 'This week' : 'Tuần này'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedWeekMonday(lastWeekMonday);
+                          setShowWeekPicker(false);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                          isViewingLastWeek
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-emerald-50'
+                        }`}
+                      >
+                        {isEnMode ? 'Last week' : 'Tuần trước'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedWeekMonday(addDaysToDateStr(currentWeekMonday, -14));
+                          setShowWeekPicker(false);
+                        }}
+                        className="px-2.5 py-1 rounded-lg font-bold bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-emerald-50 transition cursor-pointer"
+                      >
+                        {isEnMode ? '2 weeks ago' : '2 tuần trước'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div
+          className={`grid grid-cols-1 md:grid-cols-3 gap-5 transition-opacity duration-200 ${
+            loadingWeekStats ? 'opacity-60' : 'opacity-100'
+          }`}
+        >
           {/* Thẻ 1: Thời gian luyện nói */}
           <div className="p-6 rounded-3xl bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700/80 shadow-sm flex flex-col justify-between space-y-5">
             <div className="flex items-start justify-between gap-2">
@@ -511,38 +764,6 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* BANNER BẢNG XẾP HẠNG NGƯỜI HỌC (LEADERBOARD) */}
-      <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-white shadow-md shadow-orange-500/15 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center space-x-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center shrink-0">
-            <Trophy className="w-6 h-6 text-amber-100 fill-amber-100" />
-          </div>
-          <div>
-            <div className="flex items-center space-x-2">
-              <h3 className="font-black text-sm sm:text-base">
-                {isEnMode ? 'Community Leaderboard' : 'Bảng Xếp Hạng Người Học'}
-              </h3>
-              <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-black uppercase">
-                {user?.xp || 0} XP
-              </span>
-            </div>
-            <p className="text-xs text-amber-100 mt-0.5">
-              {isEnMode
-                ? 'Check your rank among top learners and compete for higher leagues!'
-                : 'Xem thứ hạng của bạn trong cộng đồng luyện nói và bứt phá thăng hạng!'}
-            </p>
-          </div>
-        </div>
-
-        <Link
-          to="/leaderboard"
-          className="px-4 py-2 rounded-xl bg-white hover:bg-amber-50 text-gray-900 text-xs font-black shadow-xs transition flex items-center space-x-1.5 shrink-0 self-start sm:self-auto"
-        >
-          <span>{isEnMode ? 'View Leaderboard' : 'Xem Bảng Xếp Hạng'}</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </Link>
-      </div>
-
       {/* 4. CHỦ ĐỀ ĐỀ XUẤT TIẾP THEO (DÙNG CHUNG COMPONENT SCENARIOCARD CHUẨN HỆ THỐNG) */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
@@ -577,8 +798,10 @@ export default function DashboardPage() {
       <ScenarioPreviewModal
         scenario={previewScenario}
         isOpen={Boolean(previewScenario)}
+        savedProgress={getScenarioProgress(user, previewScenario)}
         onClose={() => setPreviewScenario(null)}
         onStartPractice={handleStartPractice}
+        onResumePractice={handleResumePractice}
         onStart={handleStartPractice}
       />
 

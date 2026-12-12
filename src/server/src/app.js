@@ -1,5 +1,7 @@
 import express from 'express';
 import cors from 'cors';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { errorHandler } from './middlewares/errorHandler.js';
 import authRoutes from './routes/authRoutes.js';
 import userRoutes from './routes/userRoutes.js';
@@ -9,29 +11,22 @@ import sessionRoutes from './routes/sessionRoutes.js';
 import vocabularyRoutes from './routes/vocabularyRoutes.js';
 import dashboardRoutes from './routes/dashboardRoutes.js';
 import leaderboardRoutes from './routes/leaderboardRoutes.js';
+import pronunciationRoutes from './routes/pronunciationRoutes.js';
+import gameRoutes from './routes/gameRoutes.js';
+import adminRoutes from './routes/adminRoutes.js';
+import onboardingRoutes from './routes/onboardingRoutes.js';
 
 const app = express();
 
-// Middlewares
-const allowedOrigins = [
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  'https://cn-da23ttb-huynhthingocboi-hoctieng.vercel.app',
-  ...(process.env.CLIENT_URL
-    ? process.env.CLIENT_URL.split(',').map((url) => url.trim().replace(/\/+$/, ''))
-    : [])
-].filter(Boolean);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
+// Phục vụ file tĩnh (audio ghi âm của người học...)
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+
+// Middlewares
 app.use(cors({
-  origin: (origin, callback) => {
-    // Cho phép các request không có origin (health check, Postman, server-to-server)
-    if (!origin) return callback(null, true);
-    const cleanOrigin = origin.replace(/\/+$/, '');
-    if (allowedOrigins.includes(cleanOrigin) || cleanOrigin.endsWith('.vercel.app')) {
-      return callback(null, true);
-    }
-    return callback(new Error(`CORS policy blocked origin: ${origin}`));
-  },
+  origin: process.env.CLIENT_URL || 'http://localhost:5173',
   credentials: true
 }));
 app.use(express.json({ limit: '10mb' }));
@@ -43,7 +38,7 @@ app.get('/api/health', (req, res) => {
     status: 'healthy',
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
-    service: 'LinE Backend API'
+    service: 'HNB Backend API'
   });
 });
 
@@ -56,6 +51,18 @@ app.use('/api/sessions', sessionRoutes);
 app.use('/api/vocabularies', vocabularyRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/leaderboard', leaderboardRoutes);
+app.use('/api/pronunciation', pronunciationRoutes);
+app.use('/api/games', gameRoutes);
+app.use('/api/onboarding', onboardingRoutes);
+app.use('/api/admin', adminRoutes);
+
+// API 404 JSON Handler
+app.use('/api', (req, res) => {
+  res.status(404).json({
+    success: false,
+    message: 'Không tìm thấy endpoint API. Vui lòng khởi động lại máy chủ backend.'
+  });
+});
 
 // Global Error Handler
 app.use(errorHandler);

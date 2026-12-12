@@ -37,6 +37,17 @@ export const protect = async (req, res, next) => {
       );
     }
 
+    if (currentUser.isActive === false) {
+      const reasonSuffix = currentUser.lockReason
+        ? ` Lý do: ${currentUser.lockReason}`
+        : '';
+      throw new AppError(
+        `Tài khoản của bạn đã bị khóa bởi quản trị viên.${reasonSuffix}`,
+        403,
+        'ACCOUNT_LOCKED'
+      );
+    }
+
     req.user = currentUser;
     next();
   } catch (error) {
@@ -72,7 +83,7 @@ export const optionalAuth = async (req, res, next) => {
       process.env.JWT_SECRET || 'speaking_ai_default_secret_key'
     );
     const currentUser = await User.findById(decoded.id);
-    if (currentUser) {
+    if (currentUser && currentUser.isActive !== false) {
       req.user = currentUser;
     }
     next();
@@ -106,6 +117,34 @@ export const checkOwnership = (resourceUserField = 'userId') => {
     }
     next();
   };
+};
+
+export const requireAdmin = (req, res, next) => {
+  try {
+    if (!req.user) {
+      throw new AppError('Chưa xác thực người dùng.', 401, 'UNAUTHORIZED');
+    }
+
+    if (req.user.isActive === false) {
+      throw new AppError(
+        'Tài khoản của bạn đã bị khóa bởi quản trị viên.',
+        403,
+        'ACCOUNT_LOCKED'
+      );
+    }
+
+    if (req.user.role !== 'admin') {
+      throw new AppError(
+        'Bạn không có quyền truy cập khu vực quản trị.',
+        403,
+        'ADMIN_REQUIRED'
+      );
+    }
+
+    next();
+  } catch (error) {
+    next(error);
+  }
 };
 
 export const authMiddleware = protect;

@@ -24,6 +24,7 @@ export default function PlacementTestPage() {
 
   const [loading, setLoading] = useState(true);
   const [questions, setQuestions] = useState([]);
+  const [presentedQuestionIds, setPresentedQuestionIds] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
 
   // Lưu câu trả lời của người học
@@ -50,6 +51,7 @@ export default function PlacementTestPage() {
         const { vocabGrammar, listening, speaking } = res.data.parts;
         const all = [...vocabGrammar, ...listening, ...speaking];
         setQuestions(all);
+        setPresentedQuestionIds(res.data.questionIds || all.map((q) => q._id));
       } catch (err) {
         setError(err.message || 'Không thể tải đề kiểm tra. Vui lòng thử lại sau.');
       } finally {
@@ -156,6 +158,7 @@ export default function PlacementTestPage() {
 
       const payload = {
         learningGoal,
+        questionIds: presentedQuestionIds,
         part1Answers,
         part2Answers,
         part3SpeakingResponses,

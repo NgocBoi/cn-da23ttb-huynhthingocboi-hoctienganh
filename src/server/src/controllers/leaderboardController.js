@@ -1,19 +1,7 @@
 import User from '../models/User.js';
 import XPTransaction from '../models/XPTransaction.js';
 import { getUserRankByXp } from '../services/gamificationService.js';
-
-// Danh sách học viên cộng đồng mô phỏng sinh động nếu cơ sở dữ liệu có ít người dùng
-const MOCK_COMMUNITY_LEARNERS = [
-  { _id: 'mock_u_1', fullName: 'Khánh Vy', xp: 1420, streakDays: 21, cefrLevel: 'C1' },
-  { _id: 'mock_u_2', fullName: 'Alex Trần', xp: 1250, streakDays: 14, cefrLevel: 'B2' },
-  { _id: 'mock_u_3', fullName: 'Mai Phương', xp: 880, streakDays: 9, cefrLevel: 'B1' },
-  { _id: 'mock_u_4', fullName: 'Bảo Long', xp: 620, streakDays: 7, cefrLevel: 'A2' },
-  { _id: 'mock_u_5', fullName: 'Thu Hà', xp: 530, streakDays: 5, cefrLevel: 'B1' },
-  { _id: 'mock_u_6', fullName: 'Đức Huy', xp: 340, streakDays: 4, cefrLevel: 'A2' },
-  { _id: 'mock_u_7', fullName: 'Minh Quân', xp: 210, streakDays: 3, cefrLevel: 'A1' },
-  { _id: 'mock_u_8', fullName: 'Lan Anh', xp: 160, streakDays: 2, cefrLevel: 'A2' },
-  { _id: 'mock_u_9', fullName: 'Tuấn Kiệt', xp: 95, streakDays: 1, cefrLevel: 'A1' }
-];
+import { getEffectiveStreakDays } from '../utils/streakUtils.js';
 
 export const getLeaderboard = async (req, res, next) => {
   try {
@@ -28,13 +16,13 @@ export const getLeaderboard = async (req, res, next) => {
     startOfMonday.setDate(now.getDate() + diffToMonday);
     startOfMonday.setHours(0, 0, 0, 0);
 
-    // 2. Lấy danh sách người dùng thực từ MongoDB
+    // 2. Lấy 100% danh sách học viên thực từ MongoDB (loại trừ Admin và tài khoản bị khóa)
     const realUsers = await User.find(
-      {},
-      'fullName email xp streakDays cefrLevel createdAt'
+      { role: { $ne: 'admin' }, isActive: { $ne: false } },
+      'fullName email xp streakDays lastActiveDate cefrLevel avatarUrl createdAt'
     ).lean();
 
-    // 3. Tính điểm XP tuần này cho từng người dùng từ XPTransaction
+    // 3. Tính điểm XP tuần này cho từng học viên từ XPTransaction
     const weeklyXpAgg = await XPTransaction.aggregate([
       { $match: { createdAt: { $gte: startOfMonday } } },
       { $group: { _id: '$userId', weeklyTotal: { $sum: '$amount' } } }
@@ -45,58 +33,39 @@ export const getLeaderboard = async (req, res, next) => {
       weeklyMap.set(item._id.toString(), Math.max(0, item.weeklyTotal));
     });
 
-    // 4. Chuẩn hóa danh sách người dùng thực
-    const formattedRealUsers = realUsers.map((u) => {
+    // 4. Chuẩn hóa danh sách học viên đồng bộ trực tiếp với DB
+    const learners = realUsers.map((u) => {
       const uId = u._id.toString();
-      const realWeekly = weeklyMap.get(uId) ?? Math.min(u.xp || 0, 80);
+      const realWeekly = weeklyMap.get(uId) ?? 0;
       return {
         id: uId,
         fullName: u.fullName || 'Người học ẩn danh',
         email: u.email,
+        avatarUrl: u.avatarUrl || '',
         xp: u.xp || 0,
         weeklyXp: realWeekly,
-        streakDays: u.streakDays || 0,
+        streakDays: getEffectiveStreakDays(u),
         cefrLevel: u.cefrLevel || 'A2',
         isCurrentUser: uId === currentUserId,
         isMock: false
       };
     });
 
-    // 5. Kết hợp với cộng đồng mô phỏng để bảng xếp hạng luôn sôi động
-    const combined = [...formattedRealUsers];
-    if (combined.length < 10) {
-      MOCK_COMMUNITY_LEARNERS.forEach((mock) => {
-        // Tỷ lệ điểm tuần ước tính cho mock
-        const mockWeekly = Math.round(mock.xp * 0.22);
-        combined.push({
-          id: mock._id,
-          fullName: mock.fullName,
-          email: '',
-          xp: mock.xp,
-          weeklyXp: mockWeekly,
-          streakDays: mock.streakDays,
-          cefrLevel: mock.cefrLevel,
-          isCurrentUser: false,
-          isMock: true
-        });
-      });
-    }
-
-    // 6. Sắp xếp thứ hạng theo loại bảng xếp hạng
+    // 5. Sắp xếp thứ hạng theo loại bảng xếp hạng
     if (type === 'weekly') {
-      combined.sort((a, b) => b.weeklyXp - a.weeklyXp || b.xp - a.xp);
+      learners.sort((a, b) => b.weeklyXp - a.weeklyXp || b.xp - a.xp);
     } else {
-      combined.sort((a, b) => b.xp - a.xp || b.streakDays - a.streakDays);
+      learners.sort((a, b) => b.xp - a.xp || b.streakDays - a.streakDays);
     }
 
-    // 7. Gán số thứ hạng rank (1, 2, 3...) và tier title
-    const rankedList = combined.map((item, index) => ({
+    // 6. Gán số thứ hạng rank (1, 2, 3...) và tier title
+    const rankedList = learners.map((item, index) => ({
       ...item,
       rank: index + 1,
       tier: getUserRankByXp(item.xp)
     }));
 
-    // 8. Tách Top 3 và tìm thông tin thứ hạng của người dùng hiện tại
+    // 7. Tách Top 3 và tìm thông tin thứ hạng của người dùng hiện tại
     const topThree = rankedList.slice(0, 3);
     const currentUserItem =
       rankedList.find((item) => item.isCurrentUser) ||

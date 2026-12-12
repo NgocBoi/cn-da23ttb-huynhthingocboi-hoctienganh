@@ -1,4 +1,6 @@
 import * as sessionService from '../services/sessionService.js';
+import User from '../models/User.js';
+import { getEffectiveStreakDays } from '../utils/streakUtils.js';
 import { AppError } from '../middlewares/errorHandler.js';
 
 /**
@@ -24,6 +26,33 @@ export const startSession = async (req, res, next) => {
     res.status(201).json({
       status: 'success',
       message: 'Khởi tạo phiên luyện tập thành công.',
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @route   POST /api/sessions/start-vocab-speaking
+ * @desc    Khởi tạo phiên hội thoại AI luyện nói kèm danh sách từ vựng mục tiêu từ Sổ từ vựng
+ * @access  Private (JWT Required)
+ */
+export const startVocabSpeakingSession = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { setTitle, vocabularies, cefrLevel } = req.body;
+
+    const result = await sessionService.startVocabSpeakingSession({
+      userId,
+      setTitle,
+      vocabularies,
+      requestedCefrLevel: cefrLevel
+    });
+
+    res.status(201).json({
+      status: 'success',
+      message: 'Khởi tạo phiên luyện nói từ vựng cùng AI thành công.',
       data: result
     });
   } catch (error) {
@@ -130,7 +159,36 @@ export const sendMessage = async (req, res, next) => {
   try {
     const userId = req.user._id;
     const { id } = req.params;
-    const { content, clientMessageId, inputMode, speechMetadata } = req.body;
+    const {
+      content,
+      clientMessageId,
+      inputMode,
+      speechMetadata,
+      activeSecondsDelta,
+      interactionBatchId
+    } = req.body;
+
+    let audioUrl = null;
+    let audioFilePath = null;
+    if (req.file) {
+      audioUrl = `/uploads/audio/${req.file.filename}`;
+      audioFilePath = req.file.path;
+    } else if (req.body.audioUrl) {
+      audioUrl = req.body.audioUrl;
+    }
+
+    let parsedSpeechMetadata = speechMetadata;
+    if (typeof speechMetadata === 'string') {
+      try {
+        parsedSpeechMetadata = JSON.parse(speechMetadata);
+      } catch (e) {
+        parsedSpeechMetadata = null;
+      }
+    }
+
+    const audioDuration = Number(
+      req.body.audioDuration || parsedSpeechMetadata?.audioDurationSeconds || 0
+    );
 
     const result = await sessionService.sendMessage({
       sessionId: id,
@@ -138,7 +196,12 @@ export const sendMessage = async (req, res, next) => {
       content,
       clientMessageId,
       inputMode,
-      speechMetadata
+      speechMetadata: parsedSpeechMetadata,
+      audioUrl,
+      audioFilePath,
+      audioDuration,
+      activeSecondsDelta: Number(activeSecondsDelta || 0),
+      interactionBatchId: interactionBatchId || null
     });
 
     res.status(200).json({
@@ -186,12 +249,21 @@ export const completeSession = async (req, res, next) => {
     const userId = req.user._id;
     const { id } = req.params;
     const language = req.body?.language || req.user?.preferences?.language || 'vi';
+    const activeSecondsDelta = Number(req.body?.activeSecondsDelta || 0);
+    const interactionBatchId = req.body?.interactionBatchId || null;
 
     const session = await sessionService.completeSession({
       sessionId: id,
       userId,
-      language
+      language,
+      activeSecondsDelta,
+      interactionBatchId
     });
+
+    const updatedUser = await User.findById(userId)
+      .select('xp streakDays lastActiveDate')
+      .lean();
+    const currentStreakDays = updatedUser ? getEffectiveStreakDays(updatedUser) : null;
 
     res.status(200).json({
       status: 'success',
@@ -199,11 +271,78 @@ export const completeSession = async (req, res, next) => {
       data: {
         session,
         feedback: session.feedback,
-        xpEarned: session.xpEarned || 0
+        xpEarned: session.xpEarned || 0,
+        streakDays: currentStreakDays,
+        userStats: updatedUser
+          ? {
+              xp: updatedUser.xp || 0,
+              streakDays: currentStreakDays,
+              lastActiveDate: updatedUser.lastActiveDate || null
+            }
+          : null
       }
     });
   } catch (error) {
     next(error);
   }
 };
+
+/**
+ * @route   PATCH /api/sessions/:id/journey
+ * @desc    Cập nhật giai đoạn và kết quả của quy trình 6 bước AI-Powered Speaking Journey
+ * @access  Private (JWT Required)
+ */
+export const updateJourneyStage = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { id } = req.params;
+    const { phase, stageData, triggerSurprise, activeSecondsDelta, interactionBatchId } = req.body;
+
+    const result = await sessionService.updateJourneyStage({
+      sessionId: id,
+      userId,
+      phase,
+      stageData,
+      triggerSurprise: Boolean(triggerSurprise),
+      activeSecondsDelta: Number(activeSecondsDelta || 0),
+      interactionBatchId: interactionBatchId || null
+    });
+
+    res.status(200).json({
+      status: 'success',
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @route   POST /api/sessions/:id/active-time
+ * @desc    Ghi nhận thời gian luyện nói thực tế theo khoảng tương tác (idempotent theo batchId)
+ * @access  Private (JWT Required)
+ */
+export const recordActiveTime = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { id } = req.params;
+    const { activeSecondsDelta, batchId, dateString } = req.body || {};
+
+    const result = await sessionService.recordActiveTimeForSession({
+      sessionId: id,
+      userId,
+      activeSecondsDelta: Number(activeSecondsDelta || 0),
+      batchId: batchId || null,
+      dateString: dateString || null
+    });
+
+    res.status(200).json({
+      status: 'success',
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 

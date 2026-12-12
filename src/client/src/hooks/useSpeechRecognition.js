@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { convertBlobToWav16k } from '../utils/audioWavEncoder';
 
 /**
  * Custom Hook: useSpeechRecognition (STT)
@@ -23,6 +24,8 @@ export function useSpeechRecognition({
 
   const recognitionRef = useRef(null);
   const mediaStreamRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
   const audioContextRef = useRef(null);
   const analyserRef = useRef(null);
   const animationFrameRef = useRef(null);
@@ -36,11 +39,16 @@ export function useSpeechRecognition({
     setIsSupported(Boolean(SpeechRecognition));
   }, []);
 
-  // Cleanup Web Audio analyser
+  // Cleanup Web Audio analyser & MediaRecorder
   const stopAudioAnalyser = useCallback(() => {
     if (animationFrameRef.current) {
       cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch (e) {}
     }
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
@@ -55,13 +63,38 @@ export function useSpeechRecognition({
     setAudioWave([12, 18, 14, 22, 16, 20, 15, 18]);
   }, []);
 
-  // Khởi động Web Audio analyser để lấy dữ liệu sóng âm thời gian thực
+  // Khởi động Web Audio analyser để lấy dữ liệu sóng âm thời gian thực & MediaRecorder
   const startAudioAnalyser = useCallback(async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true }
       });
       mediaStreamRef.current = stream;
+
+      // Khởi tạo MediaRecorder để ghi âm lại âm thanh thật của người học
+      try {
+        if (typeof MediaRecorder !== 'undefined') {
+          audioChunksRef.current = [];
+          const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? 'audio/webm;codecs=opus'
+            : MediaRecorder.isTypeSupported('audio/webm')
+            ? 'audio/webm'
+            : MediaRecorder.isTypeSupported('audio/mp4')
+            ? 'audio/mp4'
+            : '';
+          const options = mimeType ? { mimeType } : undefined;
+          const recorder = new MediaRecorder(stream, options);
+          recorder.ondataavailable = (event) => {
+            if (event.data && event.data.size > 0) {
+              audioChunksRef.current.push(event.data);
+            }
+          };
+          recorder.start(200);
+          mediaRecorderRef.current = recorder;
+        }
+      } catch (recErr) {
+        console.warn('[useSpeechRecognition] MediaRecorder init error:', recErr);
+      }
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const audioCtx = new AudioCtx();
@@ -262,7 +295,7 @@ export function useSpeechRecognition({
     }
   }, []);
 
-  // Hủy bỏ thu âm (xóa sạch transcript hiện tại)
+  // Hủy bỏ thu âm (xóa sạch transcript và chunk âm thanh hiện tại)
   const cancelListening = useCallback(() => {
     isListeningRef.current = false;
     isPausedRef.current = false;
@@ -271,6 +304,7 @@ export function useSpeechRecognition({
     setTranscript('');
     setInterimTranscript('');
     setErrorMessage(null);
+    audioChunksRef.current = [];
 
     if (recognitionRef.current) {
       try {
@@ -279,6 +313,35 @@ export function useSpeechRecognition({
     }
     stopAudioAnalyser();
   }, [stopAudioAnalyser]);
+
+  // Lấy file audio Blob thu âm thật từ MediaRecorder (chuẩn hóa WAV 16kHz nếu trình duyệt hỗ trợ)
+  const getAudioBlob = useCallback(() => {
+    const finalizeChunks = async () => {
+      if (audioChunksRef.current.length === 0) return null;
+      const type = audioChunksRef.current[0]?.type || 'audio/webm';
+      const rawBlob = new Blob(audioChunksRef.current, { type });
+      audioChunksRef.current = [];
+      return convertBlobToWav16k(rawBlob);
+    };
+
+    return new Promise((resolve) => {
+      const recorder = mediaRecorderRef.current;
+      if (!recorder || recorder.state === 'inactive') {
+        finalizeChunks().then(resolve);
+        return;
+      }
+
+      recorder.onstop = () => {
+        finalizeChunks().then(resolve);
+      };
+
+      try {
+        recorder.stop();
+      } catch (err) {
+        finalizeChunks().then(resolve);
+      }
+    });
+  }, []);
 
   // Xóa đoạn chữ đã nhận diện
   const resetTranscript = useCallback(() => {
@@ -316,6 +379,7 @@ export function useSpeechRecognition({
     clearError,
     audioLevel,
     audioWave,
+    getAudioBlob,
     startListening,
     stopListening,
     pauseListening,

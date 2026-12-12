@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL?.replace(/\/+$/, '') || '/api',
+  baseURL: '/api',
   headers: {
     'Content-Type': 'application/json',
   },
@@ -25,18 +25,48 @@ api.interceptors.response.use(
   (error) => {
     const originalRequest = error.config;
     const responseData = error.response?.data;
+    const errorCode = responseData?.error?.code || responseData?.code;
+
+    const isAdminPath = window.location.pathname.startsWith('/admin');
+    const loginPath = isAdminPath ? '/admin/login' : '/login';
+
+    if (
+      error.response?.status === 403 &&
+      errorCode === 'ACCOUNT_LOCKED' &&
+      !originalRequest.url?.includes('/auth/login') &&
+      !originalRequest.url?.includes('/admin/auth/login')
+    ) {
+      localStorage.removeItem('speaking_ai_token');
+      localStorage.removeItem('speaking_ai_user');
+      if (
+        window.location.pathname !== '/login' &&
+        window.location.pathname !== '/admin/login'
+      ) {
+        window.location.href = `${loginPath}?locked=true`;
+      }
+      return Promise.reject(
+        new Error(responseData?.error?.message || 'Tài khoản của bạn đã bị khóa.')
+      );
+    }
 
     // Nếu token hết hạn hoặc không hợp lệ, xóa token và chuyển về trang đăng nhập
     if (
       error.response?.status === 401 &&
       !originalRequest._retry &&
       !originalRequest.url?.includes('/auth/login') &&
-      !originalRequest.url?.includes('/auth/register')
+      !originalRequest.url?.includes('/admin/auth/login') &&
+      !originalRequest.url?.includes('/auth/register') &&
+      !originalRequest.url?.includes('/users/verify-password') &&
+      !originalRequest.url?.includes('/users/password')
     ) {
       localStorage.removeItem('speaking_ai_token');
       localStorage.removeItem('speaking_ai_user');
-      if (window.location.pathname !== '/login' && window.location.pathname !== '/register') {
-        window.location.href = '/login?expired=true';
+      if (
+        window.location.pathname !== '/login' &&
+        window.location.pathname !== '/register' &&
+        window.location.pathname !== '/admin/login'
+      ) {
+        window.location.href = `${loginPath}?expired=true`;
       }
     }
 

@@ -1,11 +1,19 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { User, Mail, Lock, Eye, EyeOff, UserPlus, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
+function getSafeRedirect(search) {
+  const raw = new URLSearchParams(search).get('redirect');
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return null;
+  return raw;
+}
+
 export default function RegisterPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { register } = useAuth();
+  const safeRedirect = getSafeRedirect(location.search);
 
   const [formData, setFormData] = useState({
     fullName: '',
@@ -47,7 +55,10 @@ export default function RegisterPage() {
       await register(formData.fullName, formData.email, formData.password);
       
       // Người dùng mới tạo tài khoản luôn được chuyển đến bước Onboarding
-      navigate('/onboarding');
+      navigate(
+        safeRedirect ? `/onboarding?redirect=${encodeURIComponent(safeRedirect)}` : '/onboarding',
+        { replace: true }
+      );
     } catch (err) {
       setError(err.message || 'Đăng ký tài khoản không thành công. Vui lòng thử lại.');
     } finally {
@@ -59,21 +70,12 @@ export default function RegisterPage() {
     <div className="min-h-screen flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-gray-50 via-white to-primary-50 dark:from-gray-900 dark:via-gray-900 dark:to-gray-800">
       <div className="max-w-md w-full">
         {/* Logo & Header */}
-        <div className="text-center mb-8">
-          <Link to="/" className="inline-flex items-center space-x-3 mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-primary-600 flex items-center justify-center text-white font-extrabold text-2xl shadow-lg shadow-primary-600/30">
-              L
-            </div>
+        <div className="text-center">
+          <Link to="/" className="inline-flex items-center mb-4">
             <span className="text-3xl font-black bg-gradient-to-r from-primary-600 to-emerald-500 bg-clip-text text-transparent">
-              LinE
+              Đăng ký
             </span>
           </Link>
-          <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
-            Bắt đầu học tiếng Anh với AI
-          </h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            Tạo tài khoản miễn phí để luyện phản xạ giao tiếp tự nhiên
-          </p>
         </div>
 
         {/* Card Form */}
@@ -187,7 +189,6 @@ export default function RegisterPage() {
                 <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               ) : (
                 <>
-                  <UserPlus className="w-5 h-5" />
                   <span>Đăng ký tài khoản</span>
                 </>
               )}
@@ -198,7 +199,7 @@ export default function RegisterPage() {
           <div className="mt-6 pt-5 border-t border-gray-100 dark:border-gray-700 text-center text-sm text-gray-500 dark:text-gray-400">
             Đã có tài khoản?{' '}
             <Link
-              to="/login"
+              to={safeRedirect ? `/login?redirect=${encodeURIComponent(safeRedirect)}` : '/login'}
               className="font-bold text-primary-600 dark:text-primary-400 hover:underline inline-flex items-center"
             >
               Đăng nhập ngay

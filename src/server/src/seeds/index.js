@@ -5,23 +5,42 @@ import mongoose from 'mongoose';
 import { connectDB } from '../config/db.js';
 import { PlacementQuestion } from '../models/PlacementQuestion.js';
 import { questionsData } from './seedQuestions.js';
-import { Scenario } from '../models/Scenario.js';
-import { scenariosData } from './seedScenarios.js';
+import { syncBuiltInScenarios } from './seedScenarios.js';
+import { seedAdmin } from './seedAdmin.js';
+import { seedLearners } from './seedLearners.js';
+import { getOrCreateSurveyConfig } from '../services/onboardingSurveyService.js';
 
 export async function runAllSeeds() {
   try {
     console.log('[Seed] Đang kết nối MongoDB...');
     await connectDB();
 
-    console.log('[Seed] Đang nạp câu hỏi Placement Test...');
-    await PlacementQuestion.deleteMany({});
-    const insertedQuestions = await PlacementQuestion.insertMany(questionsData);
-    console.log(`[Seed] ✓ Đã nạp thành công ${insertedQuestions.length} câu hỏi Placement Test.`);
+    console.log('[Seed] Đang kiểm tra câu hỏi Placement Test...');
+    const existingQCount = await PlacementQuestion.countDocuments({});
+    if (existingQCount === 0) {
+      const insertedQuestions = await PlacementQuestion.insertMany(questionsData);
+      console.log(`[Seed] ✓ Đã nạp thành công ${insertedQuestions.length} câu hỏi Placement Test.`);
+    } else {
+      console.log(`[Seed] ✓ Giữ nguyên ${existingQCount} câu hỏi Placement Test hiện có.`);
+    }
 
-    console.log('[Seed] Đang nạp tình huống giao tiếp (Scenarios)...');
-    await Scenario.deleteMany({ isCustom: false });
-    const insertedScenarios = await Scenario.insertMany(scenariosData);
-    console.log(`[Seed] ✓ Đã nạp thành công ${insertedScenarios.length} tình huống giao tiếp.`);
+    console.log('[Seed] Đang khởi tạo cấu hình Khảo sát Onboarding...');
+    const surveyCfg = await getOrCreateSurveyConfig();
+    console.log(`[Seed] ✓ Onboarding Survey v${surveyCfg.version} (${surveyCfg.questions.length} câu hỏi).`);
+
+    console.log('[Seed] Đang đồng bộ tình huống giao tiếp (Scenarios)...');
+    const scenarioSync = await syncBuiltInScenarios();
+    console.log('[Seed] Đang khởi tạo tài khoản Quản trị viên (Admin)...');
+    const adminResult = await seedAdmin();
+    console.log(`[Seed] ✓ Admin: ${adminResult.email} (${adminResult.action})`);
+    console.log('[Seed] Đang đồng bộ tài khoản học viên mẫu cho Bảng xếp hạng...');
+    const learnerResult = await seedLearners();
+    console.log(
+      `[Seed] ✓ Học viên mẫu: ${learnerResult.total} (tạo mới: ${learnerResult.created}, đã có: ${learnerResult.existing}).`
+    );
+    console.log(
+      `[Seed] ✓ Đã đồng bộ ${scenarioSync.total} tình huống giao tiếp (thêm mới: ${scenarioSync.created}, cập nhật: ${scenarioSync.updated}).`
+    );
 
     console.log('[Seed] Hoàn tất nạp toàn bộ dữ liệu mẫu ban đầu!');
   } catch (error) {

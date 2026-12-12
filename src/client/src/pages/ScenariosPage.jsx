@@ -1,13 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus,
-  RotateCcw,
-  CheckCircle2,
-  Compass,
-  Mic,
-  Clock,
-  History,
+  Search,
   ChevronLeft,
   ChevronRight
 } from 'lucide-react';
@@ -21,11 +16,17 @@ import {
   clearUserSessionsApi
 } from '../services/sessionService';
 import { DEFAULT_SCENARIOS } from '../utils/defaultScenarios';
+import { SCENARIO_CATEGORIES } from '../utils/scenarioCategories';
 import ScenarioCard from '../components/scenarios/ScenarioCard';
 import ScenarioPreviewModal from '../components/scenarios/ScenarioPreviewModal';
 import CreateScenarioModal from '../components/scenarios/CreateScenarioModal';
 import ScenarioHistoryList from '../components/scenarios/ScenarioHistoryList';
 import ConversationPreparingOverlay from '../components/chat/ConversationPreparingOverlay';
+import {
+  clearScenarioProgress,
+  getScenarioProgress,
+  saveScenarioProgress
+} from '../utils/learningProgressStorage';
 
 const ITEMS_PER_PAGE = 6; // Số kịch bản trên mỗi trang
 
@@ -34,15 +35,20 @@ export default function ScenariosPage() {
   const { language } = useLanguage();
   const isEnMode = language === 'en';
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const autoStartedScenarioRef = useRef(null);
 
-  // Tab điều hướng: 'all' (Tất cả) | 'in_progress' (Đang học) | 'history' (Lịch sử)
+  // Tab điều hướng: 'all' (Tất cả) | 'history' (Lịch sử)
   const [activeTab, setActiveTab] = useState('all');
 
-  // Bộ lọc Cấp độ: null (Tất cả) | 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2'
+  // Bộ lọc Cấp độ: null (Tất cả) | 'A1' | 'A2' | 'B1' | 'B2' | 'C1'
   const [selectedCefr, setSelectedCefr] = useState(null);
 
   // Bộ lọc Danh mục: null | 'Daily Life' | 'Travel' | 'Work'
   const [selectedCategory, setSelectedCategory] = useState(null);
+
+  // Từ khóa tìm kiếm
+  const [searchQuery, setSearchQuery] = useState('');
 
   // Phân trang
   const [currentPage, setCurrentPage] = useState(1);
@@ -80,7 +86,7 @@ export default function ScenariosPage() {
         });
 
         if (isMounted) {
-          if (res?.data?.scenarios && res.data.scenarios.length > 0) {
+          if (Array.isArray(res?.data?.scenarios)) {
             setScenarios(res.data.scenarios);
           } else {
             setScenarios(DEFAULT_SCENARIOS);
@@ -146,21 +152,12 @@ export default function ScenariosPage() {
   // Tự động chuyển về trang 1 khi thay đổi bộ lọc hoặc tab
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeTab, selectedCefr, selectedCategory]);
+  }, [activeTab, selectedCefr, selectedCategory, searchQuery]);
 
   // 3. Lọc danh sách tình huống
   const filteredScenarios = useMemo(() => {
+    const kw = searchQuery.trim().toLowerCase();
     return scenarios.filter((item) => {
-      // Khi chọn tab "Đang học": hiển thị tình huống người dùng đang luyện dở hoặc đã có trong lịch sử
-      if (activeTab === 'in_progress') {
-        const hasHistory = historyItems.some(
-          (h) => h.scenarioId === item._id || h.scenarioTitle === item.title
-        );
-        if (!hasHistory && item.status !== 'in_progress') {
-          return false;
-        }
-      }
-
       // Lọc theo Cấp độ CEFR
       if (selectedCefr && item.cefrLevel !== selectedCefr) {
         return false;
@@ -171,9 +168,20 @@ export default function ScenariosPage() {
         return false;
       }
 
+      // Lọc theo Từ khóa tìm kiếm
+      if (kw) {
+        const haystack = [item.title, item.titleVi, item.contextDescription, item.contextDescriptionVi]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(kw)) {
+          return false;
+        }
+      }
+
       return true;
     });
-  }, [scenarios, activeTab, selectedCefr, selectedCategory, historyItems]);
+  }, [scenarios, selectedCefr, selectedCategory, searchQuery]);
 
   // 4. Phân trang tình huống (Pagination)
   const totalPages = Math.max(1, Math.ceil(filteredScenarios.length / ITEMS_PER_PAGE));
@@ -182,30 +190,35 @@ export default function ScenariosPage() {
     return filteredScenarios.slice(startIndex, startIndex + ITEMS_PER_PAGE);
   }, [filteredScenarios, currentPage]);
 
-  // Thống kê thực tế
-  const totalScenariosCount = scenarios.length;
-  const historyCount = historyItems.length;
-
-  const completedScenarioCount = useMemo(() => {
-    const completedSet = new Set();
-    historyItems.forEach((item) => {
-      if (item.status === 'completed' || (item.score && item.score >= 50)) {
-        if (item.scenarioId) completedSet.add(item.scenarioId.toString());
-      }
-    });
-    return completedSet.size;
-  }, [historyItems]);
-
   const isCancelledRef = useRef(false);
+  const isStartingRef = useRef(false);
 
   const handleCancelPreparing = () => {
     isCancelledRef.current = true;
+    isStartingRef.current = false;
     setPreparingScenario(null);
   };
 
-  // Bắt đầu luyện nói
-  const handleStartPractice = async (scenario) => {
+  // Tiếp tục phiên đang học dở đúng giai đoạn và thẻ đã lưu
+  const handleResumePractice = (scenario, savedProgress) => {
+    setPreviewScenario(null);
+    const targetSessionId =
+      savedProgress?.sessionId || scenario?.slug || scenario?._id || 'demo';
+    navigate(`/sessions/${targetSessionId}/chat`, {
+      state: { scenario, resumeProgress: savedProgress }
+    });
+  };
+
+  // Bắt đầu luyện nói (khóa chống bấm nhiều lần)
+  const handleStartPractice = async (scenario, options = {}) => {
+    if (isStartingRef.current) return;
+    isStartingRef.current = true;
     isCancelledRef.current = false;
+
+    if (options.forceRestart) {
+      clearScenarioProgress(user, scenario);
+    }
+
     try {
       setPreparingScenario(scenario);
       setPreviewScenario(null);
@@ -217,19 +230,59 @@ export default function ScenariosPage() {
         cefrLevel: scenario.cefrLevel
       });
       if (isCancelledRef.current) return;
-      const sessionId = res?.data?.session?._id;
-      if (sessionId) {
-        navigate(`/sessions/${sessionId}/chat`, { state: { scenario } });
-      } else {
-        navigate(`/sessions/${scenario.slug || scenario._id || 'demo'}/chat`, { state: { scenario } });
-      }
+      const sessionId = res?.data?.session?._id || `${scenario.slug || scenario._id || 'demo'}`;
+
+      saveScenarioProgress(user, scenario, {
+        sessionId,
+        currentPhase: 'vocab',
+        currentVocabIndex: 0,
+        viewedVocabWords: [],
+        currentPatternIndex: 0,
+        learnedPatterns: [],
+        messages: res?.data?.session?.messages || []
+      });
+
+      navigate(`/sessions/${sessionId}/chat`, {
+        state: { scenario, forceRestart: Boolean(options.forceRestart) }
+      });
     } catch (err) {
       if (isCancelledRef.current) return;
-      navigate(`/sessions/${scenario.slug || scenario._id || 'demo'}/chat`, { state: { scenario } });
+      const fallbackId = `${scenario.slug || scenario._id || 'demo'}`;
+      saveScenarioProgress(user, scenario, {
+        sessionId: fallbackId,
+        currentPhase: 'vocab',
+        currentVocabIndex: 0,
+        viewedVocabWords: [],
+        currentPatternIndex: 0,
+        learnedPatterns: []
+      });
+      navigate(`/sessions/${fallbackId}/chat`, {
+        state: { scenario, forceRestart: Boolean(options.forceRestart) }
+      });
     } finally {
+      isStartingRef.current = false;
       setPreparingScenario(null);
     }
   };
+
+  // Tự động vào hội thoại khi điều hướng từ Landing Page với ?startScenario=...
+  useEffect(() => {
+    if (loading) return;
+    const startKey = searchParams.get('startScenario');
+    if (!startKey || autoStartedScenarioRef.current === startKey) return;
+
+    const pool = [...scenarios, ...DEFAULT_SCENARIOS];
+    const matched = pool.find(
+      (s) => s.slug === startKey || String(s._id) === startKey
+    );
+
+    autoStartedScenarioRef.current = startKey;
+    setSearchParams({}, { replace: true });
+
+    if (matched) {
+      handleStartPractice(matched);
+    }
+  }, [loading, scenarios, searchParams, setSearchParams]);
 
   // Tạo tình huống mới
   const handleCreateScenario = async (formData) => {
@@ -245,6 +298,8 @@ export default function ScenariosPage() {
     } catch (err) {
       const fallbackCreated = {
         ...formData,
+        aiRole: formData.aiRole || 'Conversation Partner',
+        userRole: formData.userRole || 'Learner',
         _id: 'custom_' + Date.now(),
         isCustom: true
       };
@@ -263,27 +318,28 @@ export default function ScenariosPage() {
           </h1>
         </div>
 
-        <div className="flex items-center space-x-3 shrink-0">
-          {/* Badge tiến độ hoàn thành dựa trên dữ liệu thực tế */}
-          <div className="flex items-center space-x-2 px-3.5 py-2 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/40 text-xs font-bold text-emerald-700 dark:text-emerald-300 shadow-xs">
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-            <span>
-              {isEnMode ? (
-                <>
-                  Completed: <strong>{completedScenarioCount}/{totalScenariosCount}</strong> scenarios
-                </>
-              ) : (
-                <>
-                  Đã hoàn thành: <strong>{completedScenarioCount}/{totalScenariosCount}</strong> kịch bản
-                </>
-              )}
-            </span>
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full sm:w-auto shrink-0">
+          {/* Ô tìm kiếm đặt cạnh nút Tạo tình huống */}
+          <div className="relative flex-1 sm:w-64">
+            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (activeTab === 'history') {
+                  setActiveTab('all');
+                }
+              }}
+              placeholder={isEnMode ? 'Search scenarios...' : 'Tìm chủ đề hội thoại...'}
+              className="w-full pl-9 pr-3 py-2.5 rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs text-gray-800 dark:text-gray-100 placeholder-gray-400 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+            />
           </div>
 
           {/* Nút Tạo tình huống */}
           <button
             onClick={() => setIsCreateModalOpen(true)}
-            className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-primary-600 to-emerald-600 hover:from-primary-700 hover:to-emerald-700 text-white text-xs font-extrabold flex items-center space-x-2 shadow-md shadow-primary-600/20 transition"
+            className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-primary-600 to-emerald-600 hover:from-primary-700 hover:to-emerald-700 text-white text-xs font-extrabold flex items-center space-x-2 shadow-md shadow-primary-600/20 transition shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>{isEnMode ? 'Create Scenario' : 'Tạo tình huống'}</span>
@@ -292,40 +348,33 @@ export default function ScenariosPage() {
       </div>
 
       {/* 2. HÀNG BỘ LỌC ĐIỀU HƯỚNG CHUẨN THIẾT KẾ THAM KHẢO */}
-      <div className="bg-gray-100 dark:bg-gray-800/90 p-1 rounded-2xl flex flex-wrap items-center justify-between gap-4 py-1 border border-gray-200/70 dark:border-gray-750">
-        {/* CỤM NÚT BÊN TRÁI: Tất cả | Đang học | Lịch sử */}
-        <div className="flex items-center space-x-2.5">
+      <div className="bg-gray-100 dark:bg-gray-800/90 p-1.5 rounded-2xl flex flex-wrap items-center justify-between gap-3 border border-gray-200/70 dark:border-gray-750">
+        {/* CỤM NÚT BÊN TRÁI: Tất cả | Lịch sử */}
+        <div className="flex items-center space-x-2">
           {/* Nút 1: Tất cả */}
           <button
             type="button"
-            onClick={() => setActiveTab('all')}
-            className={`px-5 py-2.5 rounded-full text-xs font-bold transition-all duration-200 flex items-center space-x-2 ${
-              activeTab === 'all'
+            onClick={() => {
+              setActiveTab('all');
+              setSelectedCategory(null);
+              setSelectedCefr(null);
+            }}
+            className={`px-5 py-2 rounded-full text-xs font-bold transition-all duration-200 flex items-center space-x-2 ${
+              activeTab === 'all' && selectedCategory === null && selectedCefr === null
                 ? 'bg-emerald-500 text-white shadow-sm'
+                : activeTab === 'all'
+                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 shadow-xs'
                 : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-750 shadow-xs'
             }`}
           >
             <span>{isEnMode ? 'All' : 'Tất cả'}</span>
           </button>
 
-          {/* Nút 2: Đang học */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('in_progress')}
-            className={`px-5 py-2.5 rounded-full text-xs font-bold transition-all duration-200 flex items-center space-x-2 ${
-              activeTab === 'in_progress'
-                ? 'bg-emerald-500 text-white shadow-sm'
-                : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-750 shadow-xs'
-            }`}
-          >
-            <span>{isEnMode ? 'In Progress' : 'Đang học'}</span>
-          </button>
-
-          {/* Nút 3: Lịch sử */}
+          {/* Nút 2: Lịch sử */}
           <button
             type="button"
             onClick={() => setActiveTab('history')}
-            className={`px-5 py-2.5 rounded-full text-xs font-bold transition-all duration-200 flex items-center space-x-2 ${
+            className={`px-5 py-2 rounded-full text-xs font-bold transition-all duration-200 flex items-center space-x-2 ${
               activeTab === 'history'
                 ? 'bg-emerald-500 text-white shadow-sm'
                 : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-750 shadow-xs'
@@ -335,41 +384,53 @@ export default function ScenariosPage() {
           </button>
         </div>
 
-        {/* CỤM NÚT BÊN PHẢI: CẤP ĐỘ CEFR: Tất cả | A1 | A2 | B1 | B2 | C1 | C2 */}
+        {/* CỤM BỘ LỌC BÊN PHẢI TRÊN CÙNG THANH CHUNG: Chủ đề (Đời sống | Du lịch | Công việc) + Trình độ (A1 -> C1) */}
         {activeTab !== 'history' && (
-          <div className="flex items-center space-x-1.5 sm:space-x-2">
-            {/* Nút Tất cả cấp độ */}
-            <button
-              type="button"
-              onClick={() => setSelectedCefr(null)}
-              className={`px-4 py-2 rounded-full text-xs font-bold transition-all duration-200 ${
-                selectedCefr === null
-                  ? 'bg-emerald-500 text-white shadow-sm'
-                  : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-750 shadow-xs'
-              }`}
-            >
-              {isEnMode ? 'All' : 'Tất cả'}
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Bộ lọc 7 chủ đề (nhấn lại để bỏ chọn) */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {SCENARIO_CATEGORIES.map((cat) => {
+                const isSelected = selectedCategory === cat.value;
+                return (
+                  <button
+                    key={cat.value}
+                    type="button"
+                    onClick={() => setSelectedCategory(isSelected ? null : cat.value)}
+                    className={`px-3.5 py-2 rounded-full text-xs font-bold transition-all duration-200 cursor-pointer ${
+                      isSelected
+                        ? 'bg-emerald-500 text-white shadow-sm'
+                        : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-750 shadow-xs'
+                    }`}
+                  >
+                    {isEnMode ? cat.labelEn : cat.labelVi}
+                  </button>
+                );
+              })}
+            </div>
 
-            {/* Các cấp độ CEFR A1 -> C2 dạng viên thuốc tròn */}
-            {['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].map((lvl) => {
-              const isSelected = selectedCefr === lvl;
+            <div className="hidden lg:block h-5 w-px bg-gray-200 dark:bg-gray-700 mx-0.5" />
 
-              return (
-                <button
-                  key={lvl}
-                  type="button"
-                  onClick={() => setSelectedCefr(isSelected ? null : lvl)}
-                  className={`w-9 h-9 rounded-full text-xs font-bold transition-all duration-200 flex items-center justify-center ${
-                    isSelected
-                      ? 'bg-emerald-500 text-white shadow-sm'
-                      : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-750 shadow-xs'
-                  }`}
-                >
-                  {lvl}
-                </button>
-              );
-            })}
+            {/* Các cấp độ CEFR A1 -> C1 (bỏ nút Tất cả trình độ, nhấn lại để bỏ chọn) */}
+            <div className="flex items-center space-x-1.5">
+              {['A1', 'A2', 'B1', 'B2', 'C1'].map((lvl) => {
+                const isSelected = selectedCefr === lvl;
+
+                return (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setSelectedCefr(isSelected ? null : lvl)}
+                    className={`w-9 h-9 rounded-full text-xs font-bold transition-all duration-200 flex items-center justify-center ${
+                      isSelected
+                        ? 'bg-emerald-500 text-white shadow-sm'
+                        : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-750 shadow-xs'
+                    }`}
+                  >
+                    {lvl}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -392,11 +453,7 @@ export default function ScenariosPage() {
           {filteredScenarios.length === 0 && (
             <div className="py-16 text-center rounded-3xl border border-dashed border-gray-200 dark:border-gray-700 p-8 bg-white/50 dark:bg-gray-800/50">
               <p className="text-gray-500 dark:text-gray-400 text-sm">
-                {activeTab === 'in_progress'
-                  ? isEnMode
-                    ? 'You do not have any scenarios in progress yet. Choose a scenario under "All" to start practicing!'
-                    : 'Bạn chưa có tình huống nào đang học dở dang. Hãy chọn một tình huống ở mục "Tất cả" để bắt đầu nhé!'
-                  : isEnMode
+                {isEnMode
                   ? 'No scenarios found matching the selected level.'
                   : 'Không tìm thấy tình huống nào phù hợp với cấp độ đã chọn.'}
               </p>
@@ -405,6 +462,7 @@ export default function ScenariosPage() {
                   setActiveTab('all');
                   setSelectedCefr(null);
                   setSelectedCategory(null);
+                  setSearchQuery('');
                 }}
                 className="mt-3 px-4 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold hover:bg-emerald-600 transition"
               >
@@ -521,8 +579,10 @@ export default function ScenariosPage() {
         <ScenarioPreviewModal
           isOpen={Boolean(previewScenario)}
           scenario={previewScenario}
+          savedProgress={getScenarioProgress(user, previewScenario)}
           onClose={() => setPreviewScenario(null)}
           onStartPractice={handleStartPractice}
+          onResumePractice={handleResumePractice}
         />
       )}
 

@@ -4,6 +4,13 @@ import ConversationSession from '../models/ConversationSession.js';
 import Vocabulary from '../models/Vocabulary.js';
 import Badge from '../models/Badge.js';
 import UserBadge from '../models/UserBadge.js';
+import {
+  toVietnamDateString,
+  getYesterdayVietnamDateString,
+  getEffectiveStreakDays
+} from '../utils/streakUtils.js';
+
+export { toVietnamDateString };
 
 /**
  * Danh mục 8 Huy hiệu chuẩn theo tài liệu PRD
@@ -132,15 +139,6 @@ export const getUserRankByXp = (xp = 0) => {
 };
 
 /**
- * Chuyển đổi Date sang chuỗi YYYY-MM-DD theo múi giờ Việt Nam (Asia/Ho_Chi_Minh)
- */
-export const toVietnamDateString = (dateInput = new Date()) => {
-  return new Date(dateInput).toLocaleDateString('en-CA', {
-    timeZone: 'Asia/Ho_Chi_Minh'
-  });
-};
-
-/**
  * Ghi nhận giao dịch XP có khóa chống lặp eventKey (Idempotent)
  */
 export const awardXpIdempotent = async ({
@@ -183,7 +181,8 @@ export const updateUserStreak = async (userId) => {
   const user = await User.findById(userId);
   if (!user) return null;
 
-  const todayStr = toVietnamDateString(new Date());
+  const now = new Date();
+  const todayStr = toVietnamDateString(now);
   const lastActiveStr = user.lastActiveDate ? toVietnamDateString(user.lastActiveDate) : null;
 
   if (lastActiveStr === todayStr) {
@@ -196,10 +195,7 @@ export const updateUserStreak = async (userId) => {
   }
 
   // Tính ngày hôm qua theo múi giờ Asia/Ho_Chi_Minh
-  const nowVn = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));
-  const yesterdayVn = new Date(nowVn);
-  yesterdayVn.setDate(nowVn.getDate() - 1);
-  const yesterdayStr = yesterdayVn.toLocaleDateString('en-CA');
+  const yesterdayStr = getYesterdayVietnamDateString(now);
 
   if (lastActiveStr === yesterdayStr) {
     user.streakDays = (user.streakDays || 0) + 1;
@@ -207,7 +203,7 @@ export const updateUserStreak = async (userId) => {
     user.streakDays = 1;
   }
 
-  user.lastActiveDate = new Date();
+  user.lastActiveDate = now;
   await user.save();
   return user.streakDays;
 };
@@ -289,7 +285,7 @@ export const evaluateAndUnlockBadges = async ({ userId, latestSession = null }) 
   }
 
   // 7. STREAK_3 & STREAK_7
-  const streak = user?.streakDays || 0;
+  const streak = getEffectiveStreakDays(user);
   if (streak >= 3) {
     await tryUnlock('STREAK_3');
   }
@@ -422,7 +418,7 @@ export const getUserGamificationProfile = async (userId) => {
 
   return {
     xp: user?.xp || 0,
-    streakDays: user?.streakDays || 0,
+    streakDays: getEffectiveStreakDays(user),
     rank,
     badges,
     unlockedCount: userBadges.length,

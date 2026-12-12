@@ -2,7 +2,9 @@
   "nav": {
     "dashboard": "Dashboard",
     "scenarios": "Scenarios",
-    "vocabulary": "Vocabulary & Flashcards",
+    "vocabulary": "Vocabulary",
+    "pronunciation": "Pronunciation",
+    "games": "Games",
     "leaderboard": "Leaderboard"
   },
   "header": {

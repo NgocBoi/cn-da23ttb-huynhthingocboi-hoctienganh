@@ -24,7 +24,10 @@ import {
   Zap,
   Award,
   AlertCircle,
-  X
+  X,
+  ArrowLeft,
+  ThumbsUp,
+  BookOpen
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -33,7 +36,11 @@ import {
   getSessionByIdApi,
   sendMessageApi,
   getSessionHintApi,
-  completeSessionApi
+  completeSessionApi,
+  updateJourneyStageApi,
+  recordActiveTimeApi,
+  flushPendingTimeBatchesApi,
+  getVietnamTodayDateString
 } from '../services/sessionService';
 import { createVocabularyApi } from '../services/vocabularyService';
 import { DEFAULT_SCENARIOS } from '../utils/defaultScenarios';
@@ -42,7 +49,305 @@ import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
 import AiMessageActionBar from '../components/chat/AiMessageActionBar';
 import HintPopover from '../components/chat/HintPopover';
 import TextSelectionVocabPopover from '../components/chat/TextSelectionVocabPopover';
-import SessionReviewView from '../components/feedback/SessionReviewView';
+import { WalkingChickLoader, ChickAvatarIcon } from '../components/chat/ConversationPreparingOverlay';
+import {
+  JourneyStepperBar,
+  VocabularyStageView,
+  SentencePatternsStageView,
+  getScenarioJourneyContent
+} from '../components/chat/SpeakingJourneyStages';
+import {
+  saveScenarioProgress,
+  getProgressBySessionId,
+  getScenarioProgress,
+  normalizePhase,
+  clearScenarioProgress
+} from '../utils/learningProgressStorage';
+
+const normalizeForMatch = (text) =>
+  String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s']/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const getGrammarCorrectionForMessage = (msgContent, grammarList = []) => {
+  if (!msgContent || !Array.isArray(grammarList) || grammarList.length === 0) return null;
+  const msgNorm = normalizeForMatch(msgContent);
+  if (!msgNorm) return null;
+  return (
+    grammarList.find((g) => {
+      const gNorm = normalizeForMatch(g?.userSentence);
+      if (!gNorm) return false;
+      if (msgNorm === gNorm) return true;
+      const lenRatio =
+        Math.min(msgNorm.length, gNorm.length) / Math.max(msgNorm.length, gNorm.length, 1);
+      return lenRatio >= 0.7 && (msgNorm.includes(gNorm) || gNorm.includes(msgNorm));
+    }) || null
+  );
+};
+
+const buildEvaluationData = ({ feedbackReport, scenario, messages, isEnMode }) => {
+  const userMsgs = (messages || []).filter((m) => m.sender === 'user');
+  const combinedUserText = normalizeForMatch(userMsgs.map((m) => m.content).join(' '));
+  const journeyContent = getScenarioJourneyContent(scenario, isEnMode);
+  const targetVocabs = journeyContent?.vocabularies || [];
+
+  const computedUsed = [];
+  const computedUnused = [];
+  targetVocabs.forEach((v) => {
+    const word = String(v?.word || '').trim();
+    if (!word) return;
+    const normWord = normalizeForMatch(word);
+    if (normWord && combinedUserText.includes(normWord)) {
+      computedUsed.push({ ...v, word, isUsed: true });
+    } else {
+      computedUnused.push({ ...v, word, isUsed: false });
+    }
+  });
+
+  const usedVocabularies =
+    Array.isArray(feedbackReport?.usedVocabularies) && feedbackReport.usedVocabularies.length > 0
+      ? feedbackReport.usedVocabularies
+      : computedUsed;
+
+  const fallbackSuggested = (
+    feedbackReport?.usefulVocabularies ||
+    feedbackReport?.vocabulary ||
+    []
+  ).map((v) => ({
+    word: v.wordOrPhrase || v.word,
+    phonetic: v.phonetic || '',
+    meaning: v.meaning || '',
+    exampleSentence: v.exampleSentence || v.example || '',
+    isUsed: false
+  }));
+
+  const unusedVocabularies =
+    Array.isArray(feedbackReport?.unusedVocabularies) && feedbackReport.unusedVocabularies.length > 0
+      ? feedbackReport.unusedVocabularies
+      : computedUnused.length > 0
+      ? computedUnused
+      : fallbackSuggested;
+
+  const unusedNormSet = new Set(
+    unusedVocabularies.map((v) => normalizeForMatch(v.word || v.wordOrPhrase)).filter(Boolean)
+  );
+  const seenSuggestedSet = new Set();
+  const suggestedVocabularies = fallbackSuggested.filter((v) => {
+    const norm = normalizeForMatch(v.word);
+    if (!norm || unusedNormSet.has(norm) || seenSuggestedSet.has(norm)) return false;
+    seenSuggestedSet.add(norm);
+    return true;
+  });
+
+  const grammarList =
+    Array.isArray(feedbackReport?.grammarCorrections) && feedbackReport.grammarCorrections.length > 0
+      ? feedbackReport.grammarCorrections
+      : Array.isArray(feedbackReport?.sentenceCorrections)
+      ? feedbackReport.sentenceCorrections
+      : [];
+
+  const rawUsefulSentences =
+    Array.isArray(feedbackReport?.usefulSentences) && feedbackReport.usefulSentences.length > 0
+      ? feedbackReport.usefulSentences
+      : Array.isArray(feedbackReport?.useful_sentences)
+      ? feedbackReport.useful_sentences
+      : [];
+
+  const suggestedGrammarItems =
+    rawUsefulSentences.length > 0
+      ? rawUsefulSentences
+          .map((s) => ({
+            title: s.english || s.sentence || s.structure || '',
+            subtitle: s.vietnamese || s.translation || '',
+            note: s.context || s.purpose || '',
+            speakText: s.english || s.sentence || ''
+          }))
+          .filter((item) => item.title)
+      : (journeyContent?.patterns || []).slice(0, 3).map((p) => ({
+          title: p.structure || p.sentence || '',
+          subtitle: isEnMode ? p.purposeEn || p.purpose || '' : p.purpose || '',
+          note: p.sentence && p.sentence !== p.structure ? p.sentence : '',
+          speakText: p.sentence || p.structure || ''
+        }));
+
+  const whatWentWell =
+    feedbackReport?.threeQuestions?.whatWentWell ||
+    (Array.isArray(feedbackReport?.strengths) && feedbackReport.strengths.length > 0
+      ? feedbackReport.strengths.join(' ')
+      : isEnMode
+      ? `You completed ${userMsgs.length} conversational turn(s) and stayed on topic.`
+      : `Bạn đã hoàn thành ${userMsgs.length} lượt trao đổi và phản hồi bám sát tình huống.`);
+
+  const whereStruggled =
+    feedbackReport?.threeQuestions?.whereStruggled ||
+    feedbackReport?.improvements?.[0] ||
+    feedbackReport?.areasForImprovement?.[0] ||
+    (grammarList.length > 0
+      ? isEnMode
+        ? `Notice ${grammarList.length} sentence(s) marked directly inside the conversation for grammar or word choice refinement.`
+        : `Có ${grammarList.length} câu cần chỉnh ngữ pháp và cách dùng từ được hiển thị ngay trên đoạn hội thoại.`
+      : unusedVocabularies.length > 0
+      ? isEnMode
+        ? `You have not used ${unusedVocabularies.length} target word(s) from this topic yet.`
+        : `Bạn chưa kịp áp dụng ${unusedVocabularies.length} từ vựng mục tiêu của chủ đề vào lời thoại.`
+      : isEnMode
+      ? 'No major difficulties detected across your replies.'
+      : 'Chưa ghi nhận lỗi ngữ pháp nổi bật trong các câu bạn đã nói.');
+
+  const nextTimeImprove =
+    feedbackReport?.threeQuestions?.nextTimeImprove ||
+    feedbackReport?.recommendationNote ||
+    (unusedVocabularies.length > 0
+      ? isEnMode
+        ? `Practice reusing words like ${unusedVocabularies
+            .slice(0, 3)
+            .map((v) => v.word || v.wordOrPhrase)
+            .join(', ')} in natural full sentences.`
+        : `Thử vận dụng thêm các từ như ${unusedVocabularies
+            .slice(0, 3)
+            .map((v) => v.word || v.wordOrPhrase)
+            .join(', ')} và mở rộng ý trong lần luyện tới.`
+      : isEnMode
+      ? 'Keep practicing natural full responses and polite follow-up questions.'
+      : 'Tiếp tục duy trì cách trả lời trọn câu và mở rộng ý tự nhiên hơn ở lần luyện tới.');
+
+  const pronunciationSummary = feedbackReport?.pronunciationSummary || null;
+  const voiceTurnsCount = userMsgs.filter((m) => m.inputMode === 'voice').length;
+
+  return {
+    whatWentWell,
+    whereStruggled,
+    nextTimeImprove,
+    communicationNote: feedbackReport?.communicationNote || '',
+    pronunciationSummary,
+    voiceTurnsCount,
+    usedVocabularies,
+    unusedVocabularies,
+    suggestedVocabularies,
+    grammarList,
+    suggestedGrammarItems
+  };
+};
+
+function PronunciationPieChart({ summary, isEnMode }) {
+  if (!summary) return null;
+
+  const segments = [
+    {
+      key: 'accuracy',
+      label: isEnMode ? 'Accuracy' : 'Chính xác',
+      value: summary.accuracyScore,
+      color: '#059669'
+    },
+    {
+      key: 'fluency',
+      label: isEnMode ? 'Fluency' : 'Trôi chảy',
+      value: summary.fluencyScore,
+      color: '#0ea5e9'
+    },
+    {
+      key: 'prosody',
+      label: isEnMode ? 'Prosody' : 'Ngữ điệu',
+      value: summary.prosodyScore,
+      color: '#f59e0b'
+    }
+  ].filter((s) => typeof s.value === 'number' && s.value >= 0);
+
+  const total = segments.reduce((sum, s) => sum + s.value, 0);
+  const radius = 40;
+  const circumference = 2 * Math.PI * radius;
+  let accumulated = 0;
+
+  return (
+    <div className="flex items-center gap-4">
+      <svg
+        viewBox="0 0 110 110"
+        className="w-24 h-24 shrink-0"
+        role="img"
+        aria-label={isEnMode ? 'Pronunciation score chart' : 'Biểu đồ điểm phát âm'}
+      >
+        <circle
+          cx="55"
+          cy="55"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="14"
+          className="text-gray-200 dark:text-gray-700"
+        />
+        <g transform="rotate(-90 55 55)">
+          {total > 0 &&
+            segments.map((seg) => {
+              const segLen = (seg.value / total) * circumference;
+              const offset = -accumulated;
+              accumulated += segLen;
+              return (
+                <circle
+                  key={seg.key}
+                  cx="55"
+                  cy="55"
+                  r={radius}
+                  fill="none"
+                  stroke={seg.color}
+                  strokeWidth="14"
+                  strokeDasharray={`${Math.max(0, segLen - 1.5)} ${circumference}`}
+                  strokeDashoffset={offset}
+                />
+              );
+            })}
+        </g>
+        <text
+          x="55"
+          y="53"
+          textAnchor="middle"
+          className="fill-gray-900 dark:fill-white font-black"
+          style={{ fontSize: '20px' }}
+        >
+          {summary.overallScore ?? '--'}
+        </text>
+        <text
+          x="55"
+          y="67"
+          textAnchor="middle"
+          className="fill-gray-400 font-semibold"
+          style={{ fontSize: '9px' }}
+        >
+          / 100
+        </text>
+      </svg>
+
+      <div className="space-y-1.5 text-xs">
+        {segments.map((seg) => (
+          <div key={seg.key} className="flex items-center gap-2">
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0"
+              style={{ backgroundColor: seg.color }}
+            />
+            <span className="text-gray-600 dark:text-gray-300">{seg.label}:</span>
+            <strong className="text-gray-900 dark:text-white">{seg.value}</strong>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const sanitizeLoadedMessages = (rawMessages = []) => {
+  if (!Array.isArray(rawMessages) || rawMessages.length === 0) return [];
+  const cleaned = rawMessages.filter((msg) => {
+    const idStr = String(msg?.id || '');
+    const clientIdStr = String(msg?.clientMessageId || '');
+    return !idStr.startsWith('msg_surprise_') && !clientIdStr.startsWith('msg_surprise_');
+  });
+  const hasUserSpoken = cleaned.some((m) => m?.sender === 'user');
+  if (!hasUserSpoken) {
+    const firstAi = cleaned.find((m) => m?.sender === 'ai');
+    return firstAi ? [firstAi] : [];
+  }
+  return cleaned;
+};
 
 export default function ChatPage() {
   const { id: sessionId } = useParams();
@@ -68,10 +373,20 @@ export default function ChatPage() {
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [autoPlayTTS, setAutoPlayTTS] = useState(true);
 
-  // Trạng thái dịch song ngữ từng câu (lưu set các messageId đang mở dịch)
+  // Trạng thái dịch song ngữ & mở rộng thẻ sửa ngữ pháp (mặc định thu gọn)
   const [translatedMsgIds, setTranslatedMsgIds] = useState(new Set());
   const [dynamicTranslations, setDynamicTranslations] = useState({});
   const [revealedInlineVocab, setRevealedInlineVocab] = useState(new Set());
+  const [expandedCorrectionIds, setExpandedCorrectionIds] = useState(() => new Set());
+
+  const toggleCorrectionAccordion = useCallback((msgKey) => {
+    setExpandedCorrectionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(msgKey)) next.delete(msgKey);
+      else next.add(msgKey);
+      return next;
+    });
+  }, []);
 
   // Trạng thái đã lưu câu / lưu từ
   const [savedSentences, setSavedSentences] = useState(new Set());
@@ -91,10 +406,26 @@ export default function ChatPage() {
   const [isReplaying, setIsReplaying] = useState(false);
   const [feedbackReport, setFeedbackReport] = useState(null);
   const [xpEarned, setXpEarned] = useState(0);
+  const [showEvaluationModal, setShowEvaluationModal] = useState(false);
+  const [evalModalTab, setEvalModalTab] = useState('overview');
 
   // Tự động kết thúc phiên thông minh khi đạt mục tiêu hoặc AI chào kết
   const [completionSuggested, setCompletionSuggested] = useState(false);
   const [autoEndCountdown, setAutoEndCountdown] = useState(null);
+
+  // Phát lại âm thanh giọng nói thật của người học
+  const [playingAudioId, setPlayingAudioId] = useState(null);
+  const audioPlayerRef = useRef(null);
+
+  // Tiến trình học hội thoại 4 bước:
+  // 'vocab' -> 'patterns' -> 'guided' -> 'report' (isReviewMode = true)
+  const [journeyStage, setJourneyStage] = useState('vocab');
+  const [stageResults, setStageResults] = useState({});
+  const [currentVocabIndex, setCurrentVocabIndex] = useState(0);
+  const [viewedVocabWords, setViewedVocabWords] = useState([]);
+  const [currentPatternIndex, setCurrentPatternIndex] = useState(0);
+  const [learnedPatterns, setLearnedPatterns] = useState([]);
+  const [maxHintTierUsed, setMaxHintTierUsed] = useState(0);
 
   // Refs
   const quickMenuRef = useRef(null);
@@ -103,6 +434,11 @@ export default function ChatPage() {
   const inputRef = useRef(null);
   const timerRef = useRef(null);
   const hasSpokenOpeningRef = useRef(false);
+  const lastActivityAtRef = useRef(Date.now());
+  const pendingActiveSecondsRef = useRef(0);
+  const isFlushingTimeRef = useRef(false);
+  const batchSeqRef = useRef(0);
+  const activeSessionIdRef = useRef(sessionId);
 
   // Khởi tạo Custom Hooks STT (Speech Recognition) & TTS (Speech Synthesis)
   const stt = useSpeechRecognition({
@@ -117,6 +453,144 @@ export default function ChatPage() {
   const tts = useSpeechSynthesis({
     defaultRate: 1.0
   });
+
+  useEffect(() => {
+    activeSessionIdRef.current = session?._id || sessionId;
+  }, [session?._id, sessionId]);
+
+  const markUserActivity = useCallback(() => {
+    lastActivityAtRef.current = Date.now();
+  }, []);
+
+  const createTimeBatchId = useCallback((sid) => {
+    batchSeqRef.current += 1;
+    return `batch_${sid}_${Date.now()}_${batchSeqRef.current}`;
+  }, []);
+
+  const consumePendingActiveTimePayload = useCallback(() => {
+    const sid = activeSessionIdRef.current;
+    const secs = Math.round(pendingActiveSecondsRef.current || 0);
+    if (!sid || !/^[0-9a-fA-F]{24}$/.test(String(sid)) || secs <= 0) {
+      return { activeSecondsDelta: 0, interactionBatchId: null };
+    }
+    pendingActiveSecondsRef.current = 0;
+    return {
+      activeSecondsDelta: secs,
+      interactionBatchId: createTimeBatchId(sid)
+    };
+  }, [createTimeBatchId]);
+
+  const flushActiveTimeNow = useCallback(
+    async ({ keepalive = false } = {}) => {
+      const sid = activeSessionIdRef.current;
+      const secs = Math.round(pendingActiveSecondsRef.current || 0);
+      if (!sid || !/^[0-9a-fA-F]{24}$/.test(String(sid)) || secs <= 0) return;
+      if (!keepalive && isFlushingTimeRef.current) return;
+
+      const batchId = createTimeBatchId(sid);
+      const dateString = getVietnamTodayDateString();
+      pendingActiveSecondsRef.current = 0;
+
+      if (keepalive) {
+        recordActiveTimeApi(sid, { activeSecondsDelta: secs, batchId, dateString }, { keepalive: true });
+        return;
+      }
+
+      isFlushingTimeRef.current = true;
+      try {
+        await recordActiveTimeApi(sid, { activeSecondsDelta: secs, batchId, dateString });
+      } finally {
+        isFlushingTimeRef.current = false;
+      }
+    },
+    [createTimeBatchId]
+  );
+
+  // Ghi nhận tương tác thực tế của người học (thu âm, nghe mẫu, gõ chữ, học thẻ)
+  useEffect(() => {
+    markUserActivity();
+  }, [
+    markUserActivity,
+    stt.isListening,
+    tts.isSpeaking,
+    currentVocabIndex,
+    currentPatternIndex,
+    journeyStage,
+    showHints,
+    inputValue
+  ]);
+
+  // Bộ đếm thời gian luyện nói thực tế (dừng ngay khi ẩn tab hoặc không thao tác > 45s) & lưu khi mất kết nối / đóng trình duyệt
+  useEffect(() => {
+    flushPendingTimeBatchesApi().catch(() => {});
+
+    const handleActivity = () => markUserActivity();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushActiveTimeNow({ keepalive: true });
+      } else {
+        markUserActivity();
+      }
+    };
+    const handleUnload = () => {
+      flushActiveTimeNow({ keepalive: true });
+    };
+    const handleOnline = () => {
+      flushPendingTimeBatchesApi().catch(() => {});
+    };
+
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+      window.removeEventListener('online', handleOnline);
+      flushActiveTimeNow({ keepalive: true });
+    };
+  }, [flushActiveTimeNow, markUserActivity]);
+
+  useEffect(() => {
+    if (loading || isReviewMode) return;
+    const sid = session?._id || sessionId;
+    if (!sid || !/^[0-9a-fA-F]{24}$/.test(String(sid))) return;
+
+    const activeTicker = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      const isActivelyLearning =
+        stt.isListening ||
+        tts.isSpeaking ||
+        isSending ||
+        now - lastActivityAtRef.current <= 45000;
+
+      if (isActivelyLearning) {
+        pendingActiveSecondsRef.current += 1;
+      }
+
+      if (pendingActiveSecondsRef.current >= 25 && !isFlushingTimeRef.current) {
+        flushActiveTimeNow();
+      }
+    }, 1000);
+
+    return () => clearInterval(activeTicker);
+  }, [
+    loading,
+    isReviewMode,
+    session?._id,
+    sessionId,
+    stt.isListening,
+    tts.isSpeaking,
+    isSending,
+    flushActiveTimeNow
+  ]);
 
   // Tự động cuộn xuống cuối khi có tin nhắn mới
   useEffect(() => {
@@ -148,9 +622,11 @@ export default function ChatPage() {
     };
   }, [stt.isListening, stt.isPaused]);
 
-  // Tải chi tiết phiên hội thoại
+  // Tải chi tiết phiên hội thoại và khôi phục trạng thái đang học dở nếu có
   useEffect(() => {
     let isMounted = true;
+    const resumeState = location.state?.resumeProgress;
+    const forceRestart = Boolean(location.state?.forceRestart);
 
     const loadSession = async () => {
       setLoading(true);
@@ -162,21 +638,68 @@ export default function ChatPage() {
 
         const sessionData = res?.data?.session;
         if (sessionData) {
+          const loadedScenario =
+            sessionData.scenarioSnapshot || sessionData.scenarioId || passedScenario || null;
+          const localProgress = !forceRestart
+            ? resumeState ||
+              getProgressBySessionId(user, sessionId) ||
+              getScenarioProgress(user, loadedScenario)
+            : null;
+
           setSession(sessionData);
-          setScenario(sessionData.scenarioId || passedScenario || null);
-          setMessages(sessionData.messages || []);
+          setScenario(loadedScenario);
+          setMessages(sanitizeLoadedMessages(sessionData.messages || []));
           setCompletedCount(sessionData.completedObjectives?.length || 0);
-          setTotalObjectives(sessionData.scenarioId?.objectives?.length || passedScenario?.objectives?.length || 5);
+          setTotalObjectives(
+            loadedScenario?.objectives?.length || passedScenario?.objectives?.length || 5
+          );
+          setStageResults(sessionData.stageResults || {});
+
           if (sessionData.status === 'completed') {
             setFeedbackReport(sessionData.feedback || null);
             setXpEarned(sessionData.xpEarned || 0);
+            setJourneyStage('guided');
             setIsReviewMode(true);
+            setEvalModalTab('overview');
+            setShowEvaluationModal(true);
+          } else {
+            const restoredPhase = normalizePhase(
+              localProgress?.currentPhase || sessionData.currentPhase || 'vocab'
+            );
+            setJourneyStage(restoredPhase);
+
+            const serverPrep = sessionData.stageResults?.preparation || {};
+            const serverVocab = sessionData.stageResults?.vocabProgress || {};
+            const serverPat = sessionData.stageResults?.patternProgress || {};
+
+            setCurrentVocabIndex(
+              localProgress?.currentVocabIndex ??
+                serverVocab.currentVocabIndex ??
+                serverPrep.currentVocabIndex ??
+                0
+            );
+            setViewedVocabWords(
+              localProgress?.viewedVocabWords?.length
+                ? localProgress.viewedVocabWords
+                : serverVocab.viewedVocabWords || serverPrep.viewedVocabWords || []
+            );
+            setCurrentPatternIndex(
+              localProgress?.currentPatternIndex ??
+                serverPat.currentPatternIndex ??
+                serverPrep.currentPatternIndex ??
+                0
+            );
+            setLearnedPatterns(
+              localProgress?.learnedPatterns?.length
+                ? localProgress.learnedPatterns
+                : serverPat.learnedPatterns || serverPrep.learnedPatterns || []
+            );
           }
           setLoading(false);
           return;
         }
       } catch (err) {
-        // Fallback sang dữ liệu mẫu nếu API offline hoặc không tìm thấy session
+        // Fallback sang dữ liệu cục bộ nếu offline hoặc session slug
       }
 
       if (!isMounted) return;
@@ -193,22 +716,31 @@ export default function ChatPage() {
         ) ||
         DEFAULT_SCENARIOS[0];
 
-      // Chỉ hiển thị duy nhất câu chào mở đầu của AI khi bắt đầu phiên mới
+      const localProgress = !forceRestart
+        ? resumeState ||
+          getProgressBySessionId(user, sessionId) ||
+          getScenarioProgress(user, matchedScenario)
+        : null;
+
       const openingMsg =
         matchedScenario.openingMessage ||
         'Good morning! Welcome. How can I help you today?';
 
-      const initialMessages = [
-        {
-          id: 'msg_ai_opening',
-          sender: 'ai',
-          content: openingMsg,
-          time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
-        }
-      ];
+      const sanitizedLocalMessages = sanitizeLoadedMessages(localProgress?.messages || []);
+      const initialMessages =
+        sanitizedLocalMessages.length > 0
+          ? sanitizedLocalMessages
+          : [
+              {
+                id: 'msg_ai_opening',
+                sender: 'ai',
+                content: openingMsg,
+                time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+              }
+            ];
 
       const simSession = {
-        _id: sessionId,
+        _id: localProgress?.sessionId || sessionId,
         scenarioId: matchedScenario,
         cefrLevel: matchedScenario.cefrLevel || 'A2',
         status: 'in_progress',
@@ -218,8 +750,13 @@ export default function ChatPage() {
       setSession(simSession);
       setScenario(matchedScenario);
       setMessages(initialMessages);
-      setCompletedCount(0);
+      setCompletedCount(localProgress?.completedObjectives?.length || 0);
       setTotalObjectives(matchedScenario.objectives?.length || 5);
+      setJourneyStage(normalizePhase(localProgress?.currentPhase || 'vocab'));
+      setCurrentVocabIndex(localProgress?.currentVocabIndex || 0);
+      setViewedVocabWords(localProgress?.viewedVocabWords || []);
+      setCurrentPatternIndex(localProgress?.currentPatternIndex || 0);
+      setLearnedPatterns(localProgress?.learnedPatterns || []);
       setLoading(false);
     };
 
@@ -232,16 +769,52 @@ export default function ChatPage() {
     };
   }, [sessionId]);
 
-  // Tự động phát âm thanh câu chào mở đầu của AI khi vào phòng chat
+  // Tự động lưu trạng thái tiến trình học vào localStorage mỗi khi có thay đổi
   useEffect(() => {
-    if (loading || hasSpokenOpeningRef.current || !autoPlayTTS || isReviewMode) return;
+    if (loading || isReviewMode || !scenario) return;
+    saveScenarioProgress(user, scenario, {
+      sessionId: session?._id || sessionId,
+      currentPhase: journeyStage,
+      currentVocabIndex,
+      viewedVocabWords,
+      currentPatternIndex,
+      learnedPatterns,
+      messages,
+      completedObjectives: Array.from({ length: completedCount }, (_, i) => i),
+      status: 'in_progress'
+    });
+  }, [
+    loading,
+    isReviewMode,
+    scenario,
+    user,
+    session?._id,
+    sessionId,
+    journeyStage,
+    currentVocabIndex,
+    viewedVocabWords,
+    currentPatternIndex,
+    learnedPatterns,
+    messages,
+    completedCount
+  ]);
+
+  // Tự động phát âm thanh câu chào mở đầu của AI khi bước vào giai đoạn Hội thoại với AI
+  useEffect(() => {
+    if (
+      loading ||
+      hasSpokenOpeningRef.current ||
+      !autoPlayTTS ||
+      isReviewMode ||
+      journeyStage !== 'guided'
+    )
+      return;
 
     const firstAiMsg = messages.find((m) => m.sender === 'ai');
     if (!firstAiMsg?.content) return;
 
     hasSpokenOpeningRef.current = true;
 
-    // Trì hoãn 350ms để SpeechSynthesis voice engine của trình duyệt sẵn sàng
     const timer = setTimeout(() => {
       tts.speak({
         id: firstAiMsg.id || 'msg_ai_opening',
@@ -251,11 +824,97 @@ export default function ChatPage() {
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [loading, messages, autoPlayTTS, isReviewMode, tts]);
+  }, [loading, messages, autoPlayTTS, isReviewMode, tts, journeyStage]);
+
+  // Chuyển giai đoạn trong quy trình học hội thoại
+  const handleSelectJourneyStage = async (targetStage) => {
+    const normalized = normalizePhase(targetStage);
+    setJourneyStage(normalized);
+    try {
+      await updateJourneyStageApi(session?._id || sessionId, { phase: normalized });
+    } catch {
+      // Bỏ qua nếu offline
+    }
+  };
+
+  // Lưu tiến trình từng thẻ Flashcard từ vựng
+  const handleVocabProgressChange = ({ currentVocabIndex: nextIdx, viewedVocabWords: nextWords }) => {
+    setCurrentVocabIndex(nextIdx);
+    setViewedVocabWords(nextWords);
+    updateJourneyStageApi(session?._id || sessionId, {
+      phase: 'vocab',
+      stageData: {
+        vocabProgress: {
+          currentVocabIndex: nextIdx,
+          viewedVocabWords: nextWords
+        }
+      }
+    }).catch(() => {});
+  };
+
+  // Hoàn tất Học từ vựng -> Chuyển sang Hội thoại AI (nếu là luyện nói từ Sổ từ) hoặc Học mẫu câu
+  const handleCompleteVocabStage = async (vocabData) => {
+    const nextPhase = scenario?.isVocabPractice ? 'guided' : 'patterns';
+    setViewedVocabWords(vocabData?.viewedVocabWords || viewedVocabWords);
+    setStageResults((prev) => ({ ...prev, preparation: vocabData }));
+    setJourneyStage(nextPhase);
+    try {
+      await updateJourneyStageApi(session?._id || sessionId, {
+        phase: nextPhase,
+        stageData: {
+          vocabProgress: {
+            currentVocabIndex,
+            viewedVocabWords: vocabData?.viewedVocabWords || viewedVocabWords
+          }
+        }
+      });
+    } catch {
+      // Bỏ qua nếu offline
+    }
+  };
+
+  // Lưu tiến trình từng mẫu câu
+  const handlePatternProgressChange = ({
+    currentPatternIndex: nextIdx,
+    learnedPatterns: nextPatterns
+  }) => {
+    setCurrentPatternIndex(nextIdx);
+    setLearnedPatterns(nextPatterns);
+    updateJourneyStageApi(session?._id || sessionId, {
+      phase: 'patterns',
+      stageData: {
+        patternProgress: {
+          currentPatternIndex: nextIdx,
+          learnedPatterns: nextPatterns
+        }
+      }
+    }).catch(() => {});
+  };
+
+  // Hoàn tất Học mẫu câu -> Chuyển sang Hội thoại với AI
+  const handleCompletePatternStage = async (patternData) => {
+    setLearnedPatterns(patternData?.learnedPatterns || learnedPatterns);
+    setStageResults((prev) => ({ ...prev, warmup: patternData }));
+    setJourneyStage('guided');
+    try {
+      await updateJourneyStageApi(session?._id || sessionId, {
+        phase: 'guided',
+        stageData: {
+          patternProgress: {
+            currentPatternIndex,
+            learnedPatterns: patternData?.learnedPatterns || learnedPatterns
+          }
+        }
+      });
+    } catch {
+      // Bỏ qua nếu offline
+    }
+  };
 
   // Lắng nghe phím tắt: Space (Nói), H (Gợi ý), R (Nghe lại), K (Đổi chế độ gõ)
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if (isReviewMode || showEvaluationModal || journeyStage !== 'guided') return;
       const isInputFocused = document.activeElement === inputRef.current;
 
       if (!isInputFocused) {
@@ -284,7 +943,7 @@ export default function ChatPage() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [messages, tts.rate, stt.isListening]);
+  }, [messages, tts.rate, stt.isListening, isReviewMode, showEvaluationModal, journeyStage]);
 
   // Bật / tắt thu âm giọng nói:
   // - Nhấn lần 1: Bắt đầu ghi âm
@@ -378,9 +1037,12 @@ export default function ChatPage() {
       const res = await createVocabularyApi({
         word: wordStr,
         phonetic: vocab.phonetic || '',
+        partOfSpeech: vocab.partOfSpeech || '',
         meaning: vocab.meaning || 'Từ vựng trong đoạn hội thoại',
-        exampleSentence: vocab.exampleSentence || '',
-        scenarioId: session?.scenarioId?._id || session?.scenarioId || null
+        exampleSentence: vocab.exampleSentence || vocab.example || '',
+        exampleTranslation: vocab.exampleTranslation || '',
+        sourceType: 'scenario',
+        scenarioId: session?.scenarioId?._id || session?.scenarioId || scenario?._id || null
       });
       if (res?.xpAdded > 0 && updateUser && user) {
         updateUser({ xp: (user.xp || 0) + res.xpAdded });
@@ -390,8 +1052,57 @@ export default function ChatPage() {
     }
   };
 
-  // Hàm cốt lõi gửi câu thoại (hỗ trợ cả từ Voice STT lẫn Gõ phím)
-  const executeSendMessage = async (textToSend, modeUsed, retryMsg = null) => {
+  // Cleanup audio player khi unmount
+  useEffect(() => {
+    return () => {
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Phát file ghi âm thật của người học
+  const handlePlayUserAudio = (msgId, audioUrl) => {
+    if (!audioUrl) return;
+
+    if (playingAudioId === msgId) {
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current = null;
+      }
+      setPlayingAudioId(null);
+      return;
+    }
+
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.pause();
+    }
+
+    if (tts?.isSpeaking) {
+      tts?.stop?.();
+    }
+
+    const sound = new Audio(audioUrl);
+    audioPlayerRef.current = sound;
+    setPlayingAudioId(msgId);
+
+    sound.onended = () => {
+      setPlayingAudioId(null);
+      audioPlayerRef.current = null;
+    };
+    sound.onerror = () => {
+      setPlayingAudioId(null);
+      audioPlayerRef.current = null;
+    };
+
+    sound.play().catch(() => {
+      setPlayingAudioId(null);
+    });
+  };
+
+  // Hàm cốt lõi gửi câu thoại (hỗ trợ cả từ Voice STT lẫn Gõ phím, kèm file audio)
+  const executeSendMessage = async (textToSend, modeUsed, retryMsg = null, audioBlob = null) => {
     const trimmed = textToSend.trim();
     if (!trimmed || isSending) return;
 
@@ -407,6 +1118,9 @@ export default function ChatPage() {
       retryMsg?.clientMessageId ||
       `client_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
+    // Tạo URL local cho audioBlob (nếu có) để người học có thể nghe ngay lập tức trên UI
+    const localAudioUrl = audioBlob ? URL.createObjectURL(audioBlob) : null;
+
     if (retryMsg) {
       setMessages((prev) =>
         prev.map((m) => (m.id === retryMsg.id ? { ...m, failed: false } : m))
@@ -418,7 +1132,8 @@ export default function ChatPage() {
         sender: 'user',
         content: trimmed,
         time: currentTime,
-        inputMode: modeUsed
+        inputMode: modeUsed,
+        audioUrl: localAudioUrl
       };
       setMessages((prev) => [...prev, newUserMsg]);
       setInputValue('');
@@ -426,14 +1141,34 @@ export default function ChatPage() {
     setIsSending(true);
     setShowHints(false);
 
+    const timeBatch = consumePendingActiveTimePayload();
+
     try {
       const res = await sendMessageApi(session?._id || sessionId, {
         content: trimmed,
         clientMessageId,
-        inputMode: modeUsed
+        inputMode: modeUsed,
+        audioFile: audioBlob,
+        activeSecondsDelta: timeBatch.activeSecondsDelta,
+        interactionBatchId: timeBatch.interactionBatchId
       });
 
       const data = res?.data;
+      if (data?.userMessage?.audioUrl || data?.userMessage?.speechMetadata) {
+        // Cập nhật URL âm thanh & dữ liệu chấm phát âm chính thức từ máy chủ
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.clientMessageId === clientMessageId
+              ? {
+                  ...m,
+                  audioUrl: data.userMessage.audioUrl || m.audioUrl,
+                  speechMetadata: data.userMessage.speechMetadata || m.speechMetadata
+                }
+              : m
+          )
+        );
+      }
+
       if (data?.aiMessage) {
         const receivedAiMsg = {
           ...data.aiMessage,
@@ -449,15 +1184,15 @@ export default function ChatPage() {
         }
         setIsSending(false);
 
-        // Chỉ gợi ý và đếm ngược kết thúc khi AI chủ động báo hoàn thành (suggest_complete)
+        // Chỉ gợi ý và đếm ngược kết thúc trong giai đoạn Guided Chat khi AI chủ động báo hoàn thành
         // VÀ câu thoại của AI không phải là một câu hỏi đang chờ người học trả lời
         const aiIsAskingQuestion = (receivedAiMsg.content || '').trim().endsWith('?');
         const isSuggestedComplete =
           data.conversationStatus === 'suggest_complete' && !aiIsAskingQuestion;
 
-        if (isSuggestedComplete) {
+        if (isSuggestedComplete && journeyStage === 'guided') {
           setCompletionSuggested(true);
-          setAutoEndCountdown(7);
+          setAutoEndCountdown(10);
         }
 
         // Tự động phát âm thanh TTS của AI theo PRD
@@ -474,6 +1209,12 @@ export default function ChatPage() {
       }
     } catch (err) {
       console.warn('[ChatPage] Gửi tin nhắn thất bại:', err.message);
+      if (timeBatch.activeSecondsDelta > 0) {
+        recordActiveTimeApi(session?._id || sessionId, {
+          activeSecondsDelta: timeBatch.activeSecondsDelta,
+          batchId: timeBatch.interactionBatchId
+        });
+      }
     }
 
     // KHÔNG tự bịa câu trả lời (tránh lệch kịch bản). Đánh dấu tin nhắn lỗi để người học gửi lại.
@@ -498,16 +1239,17 @@ export default function ChatPage() {
     executeSendMessage(inputValue, 'text');
   };
 
-  // Submit từ Voice: Dừng nghe và gửi câu thoại đi
-  const handleVoiceSend = () => {
+  // Submit từ Voice: Dừng nghe, lấy file audio thật và gửi câu thoại đi
+  const handleVoiceSend = async () => {
     const spoken = stt.fullTranscript;
     if (!spoken) {
       stt.cancelListening();
       return;
     }
     if (isSending) return;
+    const audioBlob = await stt.getAudioBlob?.();
     stt.cancelListening();
-    executeSendMessage(spoken, 'voice');
+    executeSendMessage(spoken, 'voice', null, audioBlob);
   };
 
   // Lấy gợi ý từ khóa & câu mẫu theo ngữ cảnh từ Backend (Task 3.3)
@@ -524,36 +1266,20 @@ export default function ChatPage() {
       console.warn('[ChatPage] Dùng gợi ý dự phòng theo kịch bản:', err.message);
     }
 
-    // Fallback gợi ý theo từ vựng mẫu của kịch bản
-    const sampleVocabs = Array.isArray(scenario?.sampleVocabularies)
-      ? scenario.sampleVocabularies.slice(0, 3)
-      : [];
-
+    // Fallback gợi ý từ vựng & cấu trúc câu mẫu của chủ đề
+    const content = getScenarioJourneyContent(scenario);
     setHintData({
-      keywords:
-        sampleVocabs.length > 0
-          ? sampleVocabs.map((v) => ({
-              phrase: v.wordOrPhrase,
-              meaning: v.meaning
-            }))
-          : [
-              { phrase: 'I would like...', meaning: 'Cấu trúc lịch sự khi đưa ra yêu cầu' },
-              { phrase: 'Could I get...', meaning: 'Cách hỏi gọi món hoặc nhờ hỗ trợ tự nhiên' }
-            ],
-      sampleResponses:
-        sampleVocabs.length > 0 && sampleVocabs[0].exampleSentence
-          ? [
-              sampleVocabs[0].exampleSentence,
-              sampleVocabs[1]?.exampleSentence || "Could I get that without extra sugar, please?"
-            ]
-          : [
-              "I'd like an iced latte with oat milk, please.",
-              'Could you tell me how much that comes to altogether?'
-            ],
-      explanation: `Hãy phản hồi lịch sự trong vai ${scenario?.userRole || 'người học'} đối với câu hỏi của ${scenario?.aiRole || 'AI'}.`
+      keywords: content.vocabularies.slice(0, 4).map((v) => ({
+        phrase: v.word,
+        meaning: v.meaning
+      })),
+      patterns: content.patterns.slice(0, 3).map((p) => ({
+        structure: p.structure,
+        purpose: isEnMode ? p.purposeEn || p.purpose : p.purpose
+      }))
     });
     setLoadingHint(false);
-  }, [session, sessionId, language, scenario]);
+  }, [session, sessionId, language, scenario, isEnMode]);
 
   // Tự động tải Hint khi mở khung gợi ý
   useEffect(() => {
@@ -562,18 +1288,35 @@ export default function ChatPage() {
     }
   }, [showHints, messages.length]);
 
-  // Hoàn thành phiên & nhận đánh giá 4 khía cạnh từ Gemini (Task 3.4)
+  // Hoàn thành phiên & nhận đánh giá sau phiên, giữ người học ở khung hội thoại + mở modal đánh giá
   const handleCompleteSession = async () => {
     if (isCompleting) return;
     tts.cancel();
     stt.cancelListening();
+    setCompletionSuggested(false);
+    setAutoEndCountdown(null);
+    setShowHints(false);
+    setShowQuickMenu(false);
     setIsCompleting(true);
 
+    const finalTimeBatch = consumePendingActiveTimePayload();
+
     try {
-      const res = await completeSessionApi(session?._id || sessionId, language);
+      const res = await completeSessionApi(
+        session?._id || sessionId,
+        language,
+        finalTimeBatch
+      );
       const completedSession = res?.data?.session;
       const fb = res?.data?.feedback || completedSession?.feedback;
       const earned = res?.data?.xpEarned ?? completedSession?.xpEarned ?? 25;
+      const serverUserStats = res?.data?.userStats;
+      const serverStreakDays =
+        typeof res?.data?.streakDays === 'number'
+          ? res.data.streakDays
+          : typeof serverUserStats?.streakDays === 'number'
+          ? serverUserStats.streakDays
+          : null;
 
       if (completedSession) {
         setSession(completedSession);
@@ -583,40 +1326,62 @@ export default function ChatPage() {
       }
       setXpEarned(earned);
 
-      if (earned > 0 && updateUser && user) {
-        updateUser({
-          xp: (user.xp || 0) + earned,
-          streakDays: Math.max(1, user.streakDays || 0)
-        });
+      if (updateUser && user) {
+        const nextPatch = {};
+        if (typeof serverUserStats?.xp === 'number') {
+          nextPatch.xp = serverUserStats.xp;
+        } else if (earned > 0) {
+          nextPatch.xp = (user.xp || 0) + earned;
+        }
+        if (typeof serverStreakDays === 'number') {
+          nextPatch.streakDays = serverStreakDays;
+        } else if (earned > 0) {
+          nextPatch.streakDays = Math.max(1, user.streakDays || 0);
+        }
+        if (serverUserStats?.lastActiveDate) {
+          nextPatch.lastActiveDate = serverUserStats.lastActiveDate;
+        }
+        if (Object.keys(nextPatch).length > 0) {
+          updateUser(nextPatch);
+        }
       }
     } catch (err) {
       console.warn('[ChatPage] Dùng báo cáo đánh giá dự phòng khi offline:', err.message);
+      if (finalTimeBatch.activeSecondsDelta > 0) {
+        recordActiveTimeApi(session?._id || sessionId, {
+          activeSecondsDelta: finalTimeBatch.activeSecondsDelta,
+          batchId: finalTimeBatch.interactionBatchId
+        });
+      }
+      const offlineEval = buildEvaluationData({
+        feedbackReport: null,
+        scenario,
+        messages,
+        isEnMode
+      });
       setFeedbackReport({
         overallScore: 85,
-        summary: `Bạn đã hoàn thành tốt tình huống "${scenario?.title || 'Giao tiếp'}" với phản xạ tự nhiên, bám sát mục tiêu hội thoại.`,
-        strengths: [
-          'Sử dụng cấu trúc câu lịch sự và đúng ngữ cảnh giao tiếp.',
-          'Phản hồi rõ ràng, mạch lạc trước các câu hỏi của đối tác AI.'
-        ],
-        areasForImprovement: [
-          'Chủ động mở rộng câu trả lời bằng các liên từ và từ vựng chuyên sâu theo chủ đề.'
-        ],
-        sentenceCorrections: messages
-          .filter((m) => m.sender === 'user')
-          .slice(0, 2)
-          .map((m) => ({
-            userSentence: m.content,
-            betterSentence: m.content.endsWith('.') || m.content.endsWith('?') ? m.content : `${m.content}, please.`,
-            explanation: 'Bổ sung từ lịch sự ở cuối câu giúp ngữ điệu giao tiếp tự nhiên và thân thiện hơn.'
-          })),
-        usefulVocabularies: Array.isArray(scenario?.sampleVocabularies)
-          ? scenario.sampleVocabularies.slice(0, 3)
-          : []
+        summary: isEnMode
+          ? `You completed "${scenario?.title || 'the conversation'}" with ${messages.filter((m) => m.sender === 'user').length} reply turns.`
+          : `Bạn đã hoàn thành tình huống "${scenario?.title || 'Giao tiếp'}" với ${messages.filter((m) => m.sender === 'user').length} lượt trao đổi.`,
+        threeQuestions: {
+          whatWentWell: offlineEval.whatWentWell,
+          whereStruggled: offlineEval.whereStruggled,
+          nextTimeImprove: offlineEval.nextTimeImprove
+        },
+        usedVocabularies: offlineEval.usedVocabularies,
+        unusedVocabularies: offlineEval.unusedVocabularies,
+        grammarCorrections: [],
+        usefulVocabularies: offlineEval.unusedVocabularies.slice(0, 4)
       });
       setXpEarned(25);
     } finally {
+      clearScenarioProgress(user, scenario || session?._id || sessionId);
       setIsCompleting(false);
+      setJourneyStage('guided');
       setIsReviewMode(true);
+      setEvalModalTab('overview');
+      setShowEvaluationModal(true);
     }
   };
 
@@ -639,11 +1404,17 @@ export default function ChatPage() {
     setCompletionSuggested(false);
   };
 
-  // Luyện tập lại từ đầu với cùng chủ đề (Task 3.5)
+  // Luyện tập lại từ đầu với cùng chủ đề
   const handleReplayScenario = async () => {
     if (isReplaying) return;
     tts.cancel();
+    clearScenarioProgress(user, scenario || session?._id || sessionId);
     setIsReplaying(true);
+    setShowEvaluationModal(false);
+    setEvalModalTab('overview');
+    setFeedbackReport(null);
+    setCompletionSuggested(false);
+    setAutoEndCountdown(null);
     try {
       const targetScenarioId = scenario?._id || scenario?.slug || session?.scenarioId;
       const targetCefr = session?.cefrLevel || scenario?.cefrLevel || 'A2';
@@ -653,12 +1424,18 @@ export default function ChatPage() {
       });
       const newId = res?.data?.session?._id;
       if (newId && newId !== sessionId) {
-        navigate(`/sessions/${newId}/chat`);
+        navigate(`/sessions/${newId}/chat`, { state: { scenario, forceRestart: true } });
       } else {
         setIsReviewMode(false);
+        setJourneyStage('vocab');
+        setCurrentVocabIndex(0);
+        setCurrentPatternIndex(0);
       }
     } catch (err) {
       setIsReviewMode(false);
+      setJourneyStage('vocab');
+      setCurrentVocabIndex(0);
+      setCurrentPatternIndex(0);
     } finally {
       setIsReplaying(false);
     }
@@ -666,11 +1443,15 @@ export default function ChatPage() {
 
   if (loading) {
     return (
-      <div className="py-24 flex flex-col items-center justify-center space-y-3">
-        <div className="w-8 h-8 border-3 border-emerald-600 border-t-transparent rounded-full animate-spin" />
-        <p className="text-xs font-semibold text-gray-500">
-          {isEnMode ? 'Preparing speaking practice room...' : 'Đang chuẩn bị phòng luyện nói...'}
-        </p>
+      <div className="py-24 flex flex-col items-center justify-center">
+        <WalkingChickLoader
+          label={isEnMode ? 'Preparing lesson...' : 'Đang chuẩn bị bài học...'}
+          subLabel={
+            isEnMode
+              ? 'Loading vocabulary flashcards, patterns & AI context...'
+              : 'Đang khởi tạo từ vựng, mẫu câu và ngữ cảnh hội thoại...'
+          }
+        />
       </div>
     );
   }
@@ -695,151 +1476,82 @@ export default function ChatPage() {
     return String(obj);
   };
 
-  // CHẾ ĐỘ XEM LẠI & KẾT QUẢ ĐÁNH GIÁ SAU BUỔI HỌC (TASK 3.5 - 2 CỘT HIỆN ĐẠI)
-  if (isReviewMode) {
-    return (
-      <SessionReviewView
-        session={session}
-        scenario={scenario}
-        messages={messages}
-        feedbackReport={feedbackReport}
-        xpEarned={xpEarned}
-        tts={tts}
-        savedSentences={savedSentences}
-        onToggleSaveSentence={toggleSaveSentence}
-        savedVocabs={savedVocabs}
-        onSaveVocab={handleSaveVocab}
-        onReplayScenario={handleReplayScenario}
-        onNextScenario={() => navigate('/scenarios')}
-        isReplaying={isReplaying}
-      />
-    );
-  }
+  const evaluationData =
+    isReviewMode || feedbackReport
+      ? buildEvaluationData({
+          feedbackReport,
+          scenario,
+          messages,
+          isEnMode
+        })
+      : null;
 
   return (
     <div className="space-y-3 max-w-4xl mx-auto w-full">
-      {/* 1. THẺ THÔNG TIN TÌNH HUỐNG TRÊN ĐẦU (ĐỒNG NHẤT VỚI HỆ THỐNG) */}
-      <div className="rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 p-3.5 sm:p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/60 dark:border-emerald-800/60 flex items-center justify-center text-lg shadow-inner shrink-0">
-              {scenario?.icon || '☕'}
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <h2 className="font-extrabold text-base sm:text-lg text-gray-900 dark:text-white">
-                  {scenario?.title || 'Ordering at Coffee Shop'}
-                </h2>
-                <span className="px-2 py-0.5 rounded-lg text-xs font-black bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60">
-                  {scenario?.cefrLevel || 'A2'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Bối cảnh giao tiếp: Không cần bản dịch */}
-          {scenario?.contextDescription && (
-            <p className="text-xs text-gray-600 dark:text-gray-300 mt-1.5 line-clamp-2 max-w-2xl font-normal leading-relaxed">
-              {scenario.contextDescription}
-            </p>
-          )}
-
-          {/* Metadata vai trò & nút mở Modal Mục tiêu cần hoàn thành */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs text-gray-600 dark:text-gray-300">
-            <button
-              type="button"
-              onClick={() => setShowObjectivesModal(true)}
-              className="flex items-center space-x-1.5 font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 border border-emerald-200/80 dark:border-emerald-800/60 px-2 py-0.5 rounded-lg transition cursor-pointer"
-              title={isEnMode ? 'Click to view conversation objectives' : 'Bấm để xem danh sách mục tiêu cần hoàn thành'}
-            >
-              <Target className="w-3.5 h-3.5" />
-              <span>
-                {isEnMode
-                  ? `Objectives: ${completedCount}/${totalObjectives}`
-                  : `Mục tiêu: ${completedCount}/${totalObjectives}`}
-              </span>
-            </button>
-            <span className="text-gray-300 dark:text-gray-600">•</span>
-            <span className="text-gray-500 dark:text-gray-400">
-              {isEnMode ? 'AI Partner:' : 'Đối tác AI:'}{' '}
-              <strong className="text-gray-800 dark:text-gray-200">{scenario?.aiRole}</strong>
-            </span>
-            {scenario?.userRole && (
-              <>
-                <span className="text-gray-300 dark:text-gray-600">•</span>
-                <span className="text-gray-500 dark:text-gray-400">
-                  {isEnMode ? 'Your Role:' : 'Vai trò của bạn:'}{' '}
-                  <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{scenario.userRole}</strong>
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Cụm nút thao tác */}
-        <div className="flex items-center space-x-2 shrink-0 self-end sm:self-center">
-          {/* Nút bật/tắt tự động đọc TTS của AI */}
-          <button
-            type="button"
-            onClick={() => setAutoPlayTTS((prev) => !prev)}
-            className={`p-2 sm:px-3 sm:py-1.5 rounded-xl border text-xs font-semibold transition flex items-center space-x-1.5 ${
-              autoPlayTTS
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                : 'border-gray-200 dark:border-gray-700 text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
-            }`}
-            title={
-              isEnMode
-                ? 'Auto-play AI voice responses'
-                : 'Tự động phát giọng đọc của AI khi có câu thoại mới'
-            }
-          >
-            {autoPlayTTS ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">
-              {autoPlayTTS
-                ? isEnMode
-                  ? 'Auto-voice'
-                  : 'Tự đọc: Bật'
-                : isEnMode
-                ? 'Mute'
-                : 'Tự đọc: Tắt'}
-            </span>
-          </button>
-
-          {/* Nút Kết thúc trò chuyện */}
-          <button
-            type="button"
-            onClick={handleCompleteSession}
-            disabled={isCompleting}
-            className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition flex items-center space-x-1.5 cursor-pointer shrink-0"
-            title={isEnMode ? 'End session and view feedback' : 'Kết thúc trò chuyện và xem đánh giá'}
-          >
-            {isCompleting ? (
-              <>
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                <span>{isEnMode ? 'Evaluating...' : 'Đang chấm điểm...'}</span>
-              </>
-            ) : (
-              <>
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{isEnMode ? 'End Session' : 'Kết thúc'}</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* 2. KHU VỰC HỘI THOẠI (CHAT STREAM ĐỒNG NHẤT VỚI APP) */}
-      <TextSelectionVocabPopover
-        containerRef={chatStreamRef}
-        onSaveVocab={handleSaveVocab}
-        onSpeak={(id, text) => tts.speak({ id, text, speakRate: tts.rate })}
-        savedVocabs={savedVocabs}
+      {/* THANH TIẾN TRÌNH HỌC TỐI GIẢN: TIÊU ĐỀ, BƯỚC HIỆN TẠI => SEGMENTED PROGRESS BAR */}
+      <JourneyStepperBar
+        title={scenario?.title}
+        activeStage={journeyStage}
+        onSelectStage={handleSelectJourneyStage}
+        onFinishToReport={() => {
+          if (isReviewMode) {
+            setShowEvaluationModal(true);
+          } else {
+            handleCompleteSession();
+          }
+        }}
+        onBack={() => (isReviewMode ? navigate('/scenarios') : setShowExitConfirm(true))}
+        isReviewMode={isReviewMode}
+        isCompleting={isCompleting}
       />
 
-      <div
-        ref={chatStreamRef}
-        className="rounded-2xl bg-white/70 dark:bg-gray-800/60 border border-gray-200/80 dark:border-gray-700/80 p-4 sm:p-5 space-y-4 min-h-[340px] max-h-[440px] overflow-y-auto"
-      >
+      {/* BƯỚC 3: HỌC TỪ VỰNG — LEARNING FLASHCARD (TỪNG TỪ MỘT) */}
+      {journeyStage === 'vocab' && (
+        <VocabularyStageView
+          scenario={scenario}
+          tts={tts}
+          stt={stt}
+          savedVocabs={savedVocabs}
+          initialVocabIndex={currentVocabIndex}
+          initialViewedWords={viewedVocabWords}
+          onSaveVocab={handleSaveVocab}
+          onProgressChange={handleVocabProgressChange}
+          onCompleteVocabStage={handleCompleteVocabStage}
+          onSkipToChat={() => handleSelectJourneyStage('guided')}
+        />
+      )}
+
+      {/* BƯỚC 4: HỌC MẪU CÂU — MỤC ĐÍCH, CẤU TRÚC, VÍ DỤ & THỰC HÀNH */}
+      {journeyStage === 'patterns' && (
+        <SentencePatternsStageView
+          scenario={scenario}
+          tts={tts}
+          stt={stt}
+          initialPatternIndex={currentPatternIndex}
+          initialLearnedPatterns={learnedPatterns}
+          onProgressChange={handlePatternProgressChange}
+          onCompletePatternStage={handleCompletePatternStage}
+          onBackToVocab={() => handleSelectJourneyStage('vocab')}
+        />
+      )}
+
+      {/* BƯỚC 5: HỘI THOẠI VỚI AI */}
+      {journeyStage === 'guided' && (
+        <>
+          {/* 2. KHU VỰC HỘI THOẠI TRỰC QUAN, TỰ NHIÊN */}
+          <TextSelectionVocabPopover
+            containerRef={chatStreamRef}
+            onSaveVocab={handleSaveVocab}
+            onSpeak={(id, text) => tts.speak({ id, text, speakRate: tts.rate })}
+            savedVocabs={savedVocabs}
+          />
+
+          <div
+            ref={chatStreamRef}
+            className={`rounded-3xl p-4 sm:p-6 space-y-5 min-h-[300px] overflow-y-auto transition-colors bg-white dark:bg-gray-800/80 border border-gray-200/90 dark:border-gray-700/80 shadow-xs ${
+              isReviewMode ? 'max-h-[560px]' : 'max-h-[430px]'
+            }`}
+          >
         {messages.map((msg, idx) => {
           const isAi = msg.sender === 'ai';
           const isTranslated = translatedMsgIds.has(msg.id);
@@ -847,32 +1559,89 @@ export default function ChatPage() {
 
           return (
             <div key={msg.id || idx} className={`space-y-1.5 ${isAi ? '' : 'flex flex-col items-end'}`}>
-              {/* Header người gửi & thời gian */}
+              {/* Header người gửi & Avatar tạo cảm giác đối thoại tự nhiên */}
               <div
-                className={`flex items-center space-x-2 text-xs font-semibold ${
-                  isAi ? 'text-gray-500 dark:text-gray-400' : 'text-gray-500 dark:text-gray-400 justify-end'
+                className={`flex items-center space-x-2 text-xs font-bold ${
+                  isAi ? 'text-gray-700 dark:text-gray-300' : 'text-emerald-700 dark:text-emerald-400 justify-end'
                 }`}
               >
+                {isAi && (
+                  <span className="w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center text-sm">
+                    {scenario?.icon || '🧑‍🍳'}
+                  </span>
+                )}
                 <span>
                   {isAi ? scenario?.aiRole || (isEnMode ? 'AI Partner' : 'Đối tác AI') : isEnMode ? 'You' : 'Bạn'}
                 </span>
                 <span className="text-[11px] font-normal text-gray-400">{msg.time || '09:15'}</span>
               </div>
 
-              {/* Bong bóng tin nhắn */}
+              {/* Bong bóng tin nhắn cỡ chữ rõ ràng, dễ đọc */}
               <div
                 data-chat-bubble="true"
                 data-sentence={msg.content}
-                className={`max-w-[90%] sm:max-w-[78%] rounded-3xl p-4 sm:p-5 shadow-xs transition ${
+                className={`max-w-[92%] sm:max-w-[80%] rounded-3xl p-4 sm:p-5 shadow-xs transition ${
                   isAi
-                    ? 'bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 text-gray-900 dark:text-gray-100 rounded-tl-sm'
+                    ? 'bg-slate-50 dark:bg-gray-900/70 border border-gray-200/90 dark:border-gray-700 text-gray-900 dark:text-gray-100 rounded-tl-sm'
                     : 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-tr-sm shadow-md shadow-emerald-600/10'
                 }`}
               >
-                {/* Nội dung câu thoại tiếng Anh */}
-                <p className="text-sm leading-relaxed font-normal whitespace-pre-wrap">
-                  {msg.content}
-                </p>
+                {/* Nội dung câu thoại tiếng Anh (kèm tô màu phát âm trực tiếp khi ở chế độ Xem lại) */}
+                {(() => {
+                  const turnPron =
+                    !isAi && isReviewMode
+                      ? msg.speechMetadata?.pronunciationAssessment ||
+                        evaluationData?.pronunciationSummary?.turnAssessments?.find(
+                          (t) =>
+                            t.messageId === msg.id ||
+                            normalizeForMatch(t.sentence) === normalizeForMatch(msg.content)
+                        ) ||
+                        null
+                      : null;
+
+                  if (turnPron?.words?.length > 0) {
+                    return (
+                      <p className="text-base sm:text-lg leading-relaxed font-bold flex flex-wrap gap-x-1.5 gap-y-1 items-baseline">
+                        {turnPron.words.map((w, wIdx) => {
+                          const score = w.accuracyScore;
+                          const wordClass =
+                            typeof score !== 'number' || score >= 80
+                              ? 'text-white hover:underline'
+                              : score >= 60
+                              ? 'px-1 rounded bg-amber-200 text-gray-900 hover:bg-amber-100'
+                              : 'px-1 rounded bg-rose-100 text-rose-700 underline decoration-rose-500 hover:bg-white';
+                          return (
+                            <button
+                              key={wIdx}
+                              type="button"
+                              onClick={() =>
+                                tts.speak({
+                                  id: `msg_pron_${msg.id}_${wIdx}`,
+                                  text: w.word,
+                                  speakRate: 0.85
+                                })
+                              }
+                              title={
+                                typeof score === 'number'
+                                  ? `${w.word}: ${score}%`
+                                  : w.word
+                              }
+                              className={`text-left transition cursor-pointer ${wordClass}`}
+                            >
+                              {w.word}
+                            </button>
+                          );
+                        })}
+                      </p>
+                    );
+                  }
+
+                  return (
+                    <p className="text-base sm:text-lg leading-relaxed font-bold whitespace-pre-wrap">
+                      {msg.content}
+                    </p>
+                  );
+                })()}
 
                 {/* Phần dịch tiếng Việt nếu người học chủ động bấm nút Dịch nghĩa / Translate */}
                 {isTranslated && (msg.translation || dynamicTranslations[msg.id]) && (
@@ -933,6 +1702,154 @@ export default function ChatPage() {
                 )}
               </div>
 
+              {/* Thanh sửa ngữ pháp, từ vựng & phát âm tách riêng ngoài bong bóng (mặc định thu gọn) */}
+              {!isAi && (isReviewMode || evaluationData) && (() => {
+                const turnPron =
+                  msg.speechMetadata?.pronunciationAssessment ||
+                  evaluationData?.pronunciationSummary?.turnAssessments?.find(
+                    (t) =>
+                      t.messageId === msg.id ||
+                      normalizeForMatch(t.sentence) === normalizeForMatch(msg.content)
+                  ) ||
+                  null;
+
+                const msgNorm = normalizeForMatch(msg.content);
+                const matchedUsedWords = evaluationData
+                  ? evaluationData.usedVocabularies
+                      .map((v) => v.word || v.wordOrPhrase)
+                      .filter((w) => w && msgNorm.includes(normalizeForMatch(w)))
+                  : [];
+
+                const corr = evaluationData
+                  ? getGrammarCorrectionForMessage(
+                      msg.content,
+                      evaluationData.grammarList
+                    )
+                  : null;
+                const correctedText = corr?.correctedSentence || corr?.betterSentence;
+
+                if (!turnPron && matchedUsedWords.length === 0 && !corr) return null;
+
+                const msgKey = msg.id || `msg_${idx}`;
+                const isExpanded = expandedCorrectionIds.has(msgKey);
+                const hasWeakPron = turnPron?.words?.some(
+                  (w) => typeof w.accuracyScore === 'number' && w.accuracyScore < 80
+                );
+                const pronMetrics = turnPron
+                  ? [
+                      typeof turnPron.accuracyScore === 'number' &&
+                        `${isEnMode ? 'Accuracy' : 'Chính xác'}: ${turnPron.accuracyScore}`,
+                      typeof turnPron.fluencyScore === 'number' &&
+                        `${isEnMode ? 'Fluency' : 'Trôi chảy'}: ${turnPron.fluencyScore}`,
+                      typeof turnPron.prosodyScore === 'number' &&
+                        `${isEnMode ? 'Prosody' : 'Ngữ điệu'}: ${turnPron.prosodyScore}`
+                    ].filter(Boolean)
+                  : [];
+
+                return (
+                  <div className="max-w-[92%] sm:max-w-[80%] w-full sm:w-auto rounded-2xl bg-white dark:bg-gray-800/95 border border-gray-200 dark:border-gray-700 shadow-2xs overflow-hidden text-xs">
+                    <button
+                      type="button"
+                      onClick={() => toggleCorrectionAccordion(msgKey)}
+                      className="w-full px-3.5 py-2 flex items-center justify-between gap-3 text-left hover:bg-gray-50 dark:hover:bg-gray-750 transition cursor-pointer"
+                    >
+                      <span className="font-bold text-amber-600 dark:text-amber-400">
+                        {isEnMode
+                          ? 'Grammar, vocab & pronunciation'
+                          : 'Sửa ngữ pháp, từ vựng & phát âm'}
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-gray-400 shrink-0 transition-transform duration-200 ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {isExpanded && (
+                      <div className="border-t border-gray-100 dark:border-gray-700/80 divide-y divide-gray-100 dark:divide-gray-700/80">
+                        {turnPron && (
+                          <div className="px-3.5 py-2.5 space-y-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                              <span className="font-semibold text-gray-600 dark:text-gray-300">
+                                {isEnMode ? 'Pronunciation:' : 'Phát âm:'}
+                              </span>
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                {turnPron.pronScore ?? '--'}/100
+                              </span>
+                              {hasWeakPron && (
+                                <span className="text-gray-500 dark:text-gray-400">
+                                  ·{' '}
+                                  {isEnMode
+                                    ? 'Tap highlighted words above to listen'
+                                    : 'Nhấn vào từ trên câu để nghe chuẩn'}
+                                </span>
+                              )}
+                            </div>
+                            {pronMetrics.length > 0 && (
+                              <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                                {pronMetrics.join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {matchedUsedWords.length > 0 && (
+                          <div className="px-3.5 py-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="font-semibold text-gray-600 dark:text-gray-300">
+                              {isEnMode ? 'Vocab used:' : 'Từ vựng đã dùng:'}
+                            </span>
+                            {matchedUsedWords.map((w, wIdx) => (
+                              <span
+                                key={wIdx}
+                                className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300 font-bold"
+                              >
+                                ✓ {w}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {corr && (
+                          <div className="px-3.5 py-2.5 space-y-1.5">
+                            {(turnPron || matchedUsedWords.length > 0) && (
+                              <p className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                                {isEnMode ? 'Suggested wording:' : 'Gợi ý sửa câu:'}
+                              </p>
+                            )}
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="font-bold text-emerald-700 dark:text-emerald-400 text-xs sm:text-sm break-words">
+                                → &ldquo;{correctedText}&rdquo;
+                              </p>
+                              {correctedText && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    tts.speak({
+                                      id: `inline_corr_${msgKey}`,
+                                      text: correctedText,
+                                      speakRate: tts.rate
+                                    })
+                                  }
+                                  className="w-7 h-7 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 flex items-center justify-center shrink-0 cursor-pointer"
+                                  title={isEnMode ? 'Listen' : 'Nghe câu chuẩn'}
+                                >
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                            {corr.explanation && (
+                              <p className="text-[11px] text-gray-600 dark:text-gray-300 leading-relaxed">
+                                {corr.explanation}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* THANH CÔNG CỤ TƯƠNG TÁC DƯỚI BONG BÓNG */}
               {isAi ? (
                 /* Thanh thao tác chuẩn hóa cho AI: Nghe TTS + Tốc độ 0.75x/1.0x + Dịch + Lưu */
@@ -967,6 +1884,26 @@ export default function ChatPage() {
                       <span>{isEnMode ? 'Not delivered • Retry' : 'Chưa gửi được • Gửi lại'}</span>
                     </button>
                   )}
+                  {msg.audioUrl && (
+                    <button
+                      type="button"
+                      onClick={() => handlePlayUserAudio(msg.id, msg.audioUrl)}
+                      className={`flex items-center space-x-1 font-semibold transition ${
+                        playingAudioId === msg.id
+                          ? 'text-rose-600 dark:text-rose-400 animate-pulse'
+                          : 'hover:text-rose-600 dark:hover:text-rose-400'
+                      }`}
+                      title={isEnMode ? 'Listen' : 'Nghe lại'}
+                    >
+                      <Mic className="w-3.5 h-3.5" />
+                      <span>
+                        {playingAudioId === msg.id
+                          ? isEnMode ? 'Playing...' : 'Đang phát...'
+                          : isEnMode ? 'Your Voice' : 'Giọng bạn'}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() =>
@@ -1127,19 +2064,14 @@ export default function ChatPage() {
           </div>
         )}
 
-        {/* Khung gợi ý phản hồi theo ngữ cảnh từ AI (Task 3.3) */}
+        {/* Khung gợi ý: Chỉ gợi ý Từ vựng & Cấu trúc câu mẫu */}
         <HintPopover
           isOpen={showHints}
           loading={loadingHint}
           hintData={hintData}
+          scenario={scenario}
           onClose={() => setShowHints(false)}
           onRefresh={() => fetchHint()}
-          onUseSample={(sampleText) => {
-            setInputValue(sampleText);
-            setInputMode('text');
-            setShowHints(false);
-            setTimeout(() => inputRef.current?.focus(), 100);
-          }}
           onSpeak={(id, text) =>
             tts.speak({
               id,
@@ -1179,163 +2111,195 @@ export default function ChatPage() {
           </div>
         )}
 
-        {/* THÔNG BÁO TỰ ĐỘNG KẾT THÚC KHI ĐẠT ĐỦ MỤC TIÊU / AI CHÀO TẠM BIỆT */}
+        {/* MODAL THÔNG BÁO HOÀN THÀNH HỘI THOẠI */}
         {completionSuggested && (
-          <div className="mb-3 rounded-2xl bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-emerald-500/15 border-2 border-emerald-500/40 p-3.5 sm:p-4 shadow-xl backdrop-blur-md animate-fadeIn flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center font-black text-lg shadow-md shadow-emerald-600/30 shrink-0">
-                🎉
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="w-full max-w-md rounded-3xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-6 shadow-2xl space-y-5 text-center"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-6 h-6" />
               </div>
-              <div>
-                <div className="flex items-center space-x-2">
-                  <h4 className="font-extrabold text-sm text-gray-900 dark:text-white">
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-center gap-2">
+                  <h4 className="font-extrabold text-base sm:text-lg text-gray-900 dark:text-white">
                     {isEnMode ? 'Conversation Completed!' : 'Cuộc hội thoại đã hoàn thành!'}
                   </h4>
                   {autoEndCountdown !== null && (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-mono text-[11px] font-black animate-pulse">
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-mono text-xs font-bold">
                       {autoEndCountdown}s
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-gray-600 dark:text-gray-300">
+                <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 leading-relaxed">
                   {isEnMode
-                    ? 'All objectives achieved. Ready to view your comprehensive feedback report.'
-                    : 'Đã hoàn thành các mục tiêu. Đang chuẩn bị chuyển sang bảng đánh giá & góp ý.'}
+                    ? 'Ready to view your summary and detailed feedback.'
+                    : 'Đang chuẩn bị chuyển sang phần tổng kết và phản hồi.'}
                 </p>
               </div>
-            </div>
 
-            <div className="flex items-center space-x-2 self-end sm:self-auto shrink-0">
-              <button
-                type="button"
-                onClick={handleDismissAutoEnd}
-                className="px-3 py-1.5 rounded-xl text-xs font-bold text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-700 transition cursor-pointer"
-              >
-                {isEnMode ? 'Keep chatting' : 'Nói thêm'}
-              </button>
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={handleDismissAutoEnd}
+                  className="flex-1 py-2.5 px-4 rounded-full border border-gray-200 dark:border-gray-700 text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition cursor-pointer"
+                >
+                  {isEnMode ? 'Keep chatting' : 'Nói thêm'}
+                </button>
 
-              <button
-                type="button"
-                onClick={handleCompleteSession}
-                disabled={isCompleting}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-extrabold shadow-md shadow-emerald-600/20 transition flex items-center space-x-1.5 cursor-pointer"
-              >
-                {isCompleting ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
-                )}
-                <span>{isEnMode ? 'View Feedback' : 'Xem đánh giá ngay ➜'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleCompleteSession}
+                  disabled={isCompleting}
+                  className="flex-1 py-2.5 px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {isCompleting && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isEnMode ? 'View Feedback' : 'Xem tổng kết & phản hồi'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
 
-        {/* KHU VỰC ĐIỀU KHIỂN CHÍNH: VOICE-FIRST SPEAKING STATION */}
-        {inputMode === 'voice' ? (
-          <div className="rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 p-3 sm:p-4 shadow-lg flex flex-col items-center justify-center space-y-3 transition-all">
-            {/* 1. KHUNG HIỂN THỊ TRANSCRIPT & SÓNG ÂM KHI ĐANG GHI ÂM */}
-            {stt.isListening && (
-              <div className="w-full max-w-xl px-3.5 py-2 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800/80 shadow-inner flex items-center justify-between gap-2.5 animate-fadeIn">
-                <div className="flex items-center space-x-2 min-w-0 flex-1">
-                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
-                  <p className="text-xs sm:text-sm font-semibold text-emerald-950 dark:text-emerald-100 truncate italic">
-                    {stt.fullTranscript ? `"${stt.fullTranscript}"` : (isEnMode ? 'Listening... Speak in English now' : 'Đang lắng nghe... Hãy nói câu tiếng Anh của bạn')}
-                  </p>
-                </div>
+        {/* KHU VỰC ĐIỀU KHIỂN CHÍNH: KẾT THÚC -> HIỂN THỊ NÚT XEM ĐÁNH GIÁ & LUYỆN LẠI */}
+        {isReviewMode ? (
+          <div className="rounded-3xl bg-white dark:bg-gray-800 border border-gray-200/90 dark:border-gray-700/90 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs text-gray-600 dark:text-gray-300">
+              <span className="font-semibold">
+                {isEnMode
+                  ? 'Session completed! Corrections appear directly on your messages.'
+                  : 'Đã hoàn thành hội thoại!'}
+              </span>
+            </div>
 
-                <div className="flex items-center space-x-2 shrink-0">
-                  {/* Waveform sóng âm động */}
-                  <div className="flex items-center space-x-0.5 h-5 px-1">
+            <div className="flex flex-wrap items-center gap-2">
+              
+              <button
+                type="button"
+                onClick={handleReplayScenario}
+                disabled={isReplaying}
+                className="px-4 py-2 rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 hover:bg-gray-50 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className={`w-3.5 h-3.5 ${isReplaying ? 'animate-spin' : ''}`} />
+                <span>{isEnMode ? 'Practice Again' : 'Luyện lại'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate('/scenarios')}
+                className="px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+              >
+                {isEnMode ? 'Other Topics' : 'Chủ đề khác'}
+              </button>
+            </div>
+          </div>
+        ) : inputMode === 'voice' ? (
+          <div className="rounded-3xl bg-white dark:bg-gray-800 border border-gray-200/90 dark:border-gray-700/90 p-4 sm:p-5 shadow-lg flex flex-col items-center justify-center space-y-4 transition-all">
+            {/* Chỉ hiển thị sóng âm & transcript thực tế khi đang thu âm */}
+            {stt.isListening && (
+              <div className="w-full max-w-xl px-4 py-3 rounded-2xl bg-rose-50/90 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800/80 shadow-inner flex items-center justify-between gap-3 animate-fadeIn">
+                <div className="flex items-center space-x-3 min-w-0 flex-1">
+                  <div className="flex items-center space-x-0.5 h-6 px-1 shrink-0">
                     {(stt.audioWave || [12, 24, 18, 30, 20, 26]).slice(0, 5).map((h, idx) => (
                       <span
                         key={idx}
-                        style={{ height: `${Math.max(4, Math.min(18, h * 0.55))}px` }}
-                        className="w-1 rounded-full bg-emerald-500 dark:bg-emerald-400 transition-all duration-75"
+                        style={{ height: `${Math.max(4, Math.min(22, h * 0.65))}px` }}
+                        className="w-1 rounded-full bg-rose-500 transition-all duration-75"
                       />
                     ))}
                   </div>
+                  {stt.fullTranscript && (
+                    <p className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white leading-snug break-words">
+                      "{stt.fullTranscript}"
+                    </p>
+                  )}
+                </div>
 
-                  {/* Đồng hồ đếm giây */}
-                  <span className="text-xs font-mono font-extrabold text-emerald-800 dark:text-emerald-300">
+                <div className="flex items-center space-x-2 shrink-0">
+                  <span className="text-xs font-mono font-extrabold text-rose-700 dark:text-rose-300">
                     {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, '0')}
                   </span>
-
-                  {/* Nút hủy bỏ ghi âm */}
                   <button
                     type="button"
                     onClick={() => stt.cancelListening()}
-                    className="p-1 text-gray-400 hover:text-rose-500 rounded-lg transition"
+                    className="p-1 text-gray-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
                     title={isEnMode ? 'Cancel recording' : 'Hủy ghi âm'}
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
             )}
 
-            {/* 2. CỤM ĐIỀU KHIỂN TRUNG TÂM: NÚT MIC LỚN NỔI BẬT Ở GIỮA */}
-            <div className="flex items-center justify-center space-x-6 sm:space-x-10 w-full max-w-sm">
-              {/* Nút Xem gợi ý nhanh (Hint) bên trái */}
-              <button
-                type="button"
-                onClick={() => setShowHints((prev) => !prev)}
-                className={`p-2.5 sm:p-3 rounded-2xl border transition flex items-center justify-center ${
-                  showHints
-                    ? 'bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 shadow-sm'
-                    : 'border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-amber-50/50 dark:hover:bg-gray-750'
-                }`}
-                title={isEnMode ? 'View hints (Key H)' : 'Xem gợi ý câu mẫu (Phím H)'}
-              >
-                <Lightbulb className="w-5 h-5 text-amber-500" />
-              </button>
-
-              {/* NÚT MICRO TRỌNG TÂM: CHỈ CHỨA BIỂU TƯỢNG MIC (Click 1 lần -> Ghi âm, Click lần nữa -> Gửi đi) */}
-              <button
-                type="button"
-                onClick={toggleVoiceRecording}
-                disabled={isSending}
-                className={`w-16 h-16 sm:w-18 sm:h-18 rounded-full flex items-center justify-center transition-all duration-300 cursor-pointer shadow-lg active:scale-95 shrink-0 ${
-                  stt.isListening
-                    ? 'bg-gradient-to-tr from-rose-600 to-red-500 text-white ring-8 ring-rose-500/30 shadow-rose-600/40 animate-pulse scale-105'
-                    : 'bg-gradient-to-tr from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white ring-4 ring-emerald-500/20 shadow-emerald-500/25 hover:shadow-emerald-500/40 hover:scale-105'
-                }`}
-                title={
-                  stt.isListening
-                    ? (isEnMode ? 'Click again to Send voice' : 'Bấm lần nữa để Gửi câu nói')
-                    : (isEnMode ? 'Click to record voice' : 'Bấm để ghi âm giọng nói')
-                }
-              >
-                <Mic className="w-8 h-8 stroke-[2.2]" />
-              </button>
-
-              {/* Cụm công cụ bên phải: Tiện ích & Gõ phím */}
-              <div className="flex items-center space-x-2">
+            {/* 2. CỤM ĐIỀU KHIỂN TRUNG TÂM VỚI NHÃN GIẢI THÍCH RÕ VAI TRÒ TỪNG CHỨC NĂNG */}
+            <div className="grid grid-cols-3 items-center w-full max-w-lg gap-2 pt-1">
+              {/* Cột trái: Nút Gợi ý từng bước */}
+              <div className="flex flex-col items-center">
                 <button
                   type="button"
-                  onClick={() => setShowQuickMenu((prev) => !prev)}
-                  className="p-2.5 sm:p-3 rounded-2xl border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-750 transition flex items-center justify-center"
-                  title={isEnMode ? 'Tools' : 'Tiện ích'}
+                  onClick={() => setShowHints((prev) => !prev)}
+                  className={`px-3.5 py-2.5 rounded-2xl border transition flex items-center gap-1.5 font-extrabold text-xs cursor-pointer ${
+                    showHints
+                      ? 'bg-amber-500 text-white border-amber-500 shadow-md'
+                      : 'bg-amber-50/70 dark:bg-gray-750 border-amber-200 dark:border-gray-700 text-amber-800 dark:text-amber-300 hover:border-amber-400'
+                  }`}
                 >
-                  <SlidersHorizontal className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                  <Lightbulb className="w-4 h-4 shrink-0" />
+                  <span>{isEnMode ? 'Hints' : 'Gợi ý'}</span>
                 </button>
+                
+              </div>
 
+              {/* Cột giữa: Nút Micro thu âm chính */}
+              <div className="flex flex-col items-center">
                 <button
                   type="button"
-                  onClick={() => {
-                    stt.cancelListening();
-                    setInputMode('text');
-                    setTimeout(() => inputRef.current?.focus(), 100);
-                  }}
-                  className="p-2.5 sm:p-3 rounded-2xl border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:text-emerald-600 hover:border-emerald-300 hover:bg-emerald-50/50 dark:hover:bg-gray-750 transition flex items-center justify-center"
-                  title={isEnMode ? 'Switch to typing (Key K)' : 'Chuyển sang gõ chữ (Phím K)'}
+                  onClick={toggleVoiceRecording}
+                  disabled={isSending}
+                  className={`w-16 h-16 sm:w-18 sm:h-18 rounded-full flex items-center justify-center transition-all duration-300 cursor-pointer shadow-xl active:scale-95 shrink-0 ${
+                    stt.isListening
+                      ? 'bg-gradient-to-tr from-rose-600 to-red-500 text-white ring-8 ring-rose-500/30 animate-pulse scale-105'
+                      : 'bg-gradient-to-tr from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white ring-4 ring-emerald-500/20 hover:scale-105'
+                  }`}
                 >
-                  <Keyboard className="w-5 h-5 text-gray-600 dark:text-gray-300" />
+                  <Mic className="w-8 h-8 stroke-[2.2]" />
                 </button>
+                
+              </div>
+
+              {/* Cột phải: Tùy chọn Tốc độ / Nghe lại & Chuyển gõ chữ */}
+              <div className="flex flex-col items-center">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickMenu((prev) => !prev)}
+                    className="px-2.5 py-2.5 rounded-2xl border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-750 transition flex items-center gap-1 text-xs font-bold cursor-pointer"
+                    title={isEnMode ? 'Speed & Replay' : 'Tốc độ & Nghe lại'}
+                  >
+                    <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
+                    <span className="hidden sm:inline">{isEnMode ? 'Options' : 'Tùy chỉnh'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stt.cancelListening();
+                      setInputMode('text');
+                      setTimeout(() => inputRef.current?.focus(), 100);
+                    }}
+                    className="px-2.5 py-2.5 rounded-2xl border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:border-emerald-400 transition flex items-center gap-1 text-xs font-bold cursor-pointer"
+                    title={isEnMode ? 'Type with keyboard' : 'Chuyển sang gõ phím'}
+                  >
+                    <Keyboard className="w-4 h-4 text-indigo-500" />
+                    <span className="hidden sm:inline">{isEnMode ? 'Type' : 'Gõ chữ'}</span>
+                  </button>
+                </div>
+              
               </div>
             </div>
-
-          
           </div>
         ) : (
           /* CHẾ ĐỘ GÕ VĂN BẢN (Text Mode dự phòng khi người dùng bấm icon Bàn phím) */
@@ -1409,6 +2373,8 @@ export default function ChatPage() {
           </div>
         )}
       </div>
+      </>
+      )}
 
       {/* 4. MODAL DANH SÁCH MỤC TIÊU GIAO TIẾP (OBJECTIVES) */}
       {showObjectivesModal && (
@@ -1500,194 +2466,547 @@ export default function ChatPage() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/scenarios')}
-                className="flex-1 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md transition"
+                onClick={() => {
+                  if (scenario) {
+                    saveScenarioProgress(user, scenario, {
+                      sessionId: session?._id || sessionId,
+                      currentPhase: journeyStage,
+                      currentVocabIndex,
+                      viewedVocabWords,
+                      currentPatternIndex,
+                      learnedPatterns,
+                      messages,
+                      completedObjectives: Array.from({ length: completedCount }, (_, i) => i),
+                      status: 'in_progress'
+                    });
+                  }
+                  navigate('/scenarios');
+                }}
+                className="flex-1 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md transition cursor-pointer"
               >
-                {isEnMode ? 'Leave Room' : 'Rời phòng'}
+                {isEnMode ? 'Save & Exit' : 'Lưu & Thoát'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 5. MODAL BÁO CÁO ĐÁNH GIÁ SAU BUỔI HỌC (TASK 3.4 - GEMINI FEEDBACK) */}
-      {false && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto">
-          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-6 sm:p-7 shadow-2xl space-y-5 my-auto">
-            {/* Đầu trang: Điểm số & Thưởng XP */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100 dark:border-gray-700">
-              <div className="flex items-center space-x-4">
-                <div className="w-16 h-16 rounded-3xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex flex-col items-center justify-center shadow-lg shadow-emerald-600/20 shrink-0">
-                  <span className="text-xl font-black leading-none">
-                    {feedbackReport?.overallScore ?? 85}
-                  </span>
-                  <span className="text-[10px] font-bold opacity-85 mt-0.5">/ 100</span>
-                </div>
+      {/* 5. BIỂU TƯỢNG CON GÀ GÓC MÀN HÌNH ĐỂ MỞ LẠI MODAL ĐÁNH GIÁ */}
+      {journeyStage === 'guided' && (isReviewMode || feedbackReport) && !showEvaluationModal && (
+        <button
+          type="button"
+          onClick={() => setShowEvaluationModal(true)}
+          className="fixed bottom-6 right-6 z-40 group flex items-center gap-2 p-2.5 sm:pr-4 rounded-full bg-amber-50 hover:bg-amber-100 dark:bg-gray-800 dark:hover:bg-gray-700 border-2 border-amber-400 dark:border-amber-500 shadow-xl hover:scale-105 active:scale-95 transition cursor-pointer"
+          title={isEnMode ? 'View evaluation summary' : 'Mở đánh giá buổi hội thoại'}
+          aria-label={isEnMode ? 'View evaluation summary' : 'Mở đánh giá buổi hội thoại'}
+        >
+          <ChickAvatarIcon className="w-9 h-9 shrink-0 group-hover:animate-bounce" />
+          <span className="hidden sm:inline text-xs font-extrabold text-amber-900 dark:text-amber-300">
+            {isEnMode ? 'Feedback' : 'Xem đánh giá'}
+          </span>
+        </button>
+      )}
 
-                <div>
-                  <div className="flex items-center space-x-2">
-                    <h3 className="font-extrabold text-lg text-gray-900 dark:text-white">
-                      Đánh giá sau buổi luyện nói
+      {/* 6. MODAL ĐÁNH GIÁ SAU HỘI THOẠI (3 CÂU HỎI + TỪ VỰNG + NGỮ PHÁP) */}
+      {showEvaluationModal && evaluationData && (
+        <div
+          onClick={() => setShowEvaluationModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-fadeIn"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl max-h-[88vh] flex flex-col rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-2xl overflow-hidden"
+          >
+            {/* Header Modal với icon con gà & XP */}
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-gray-100 dark:border-gray-700 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 flex items-center justify-center shrink-0">
+                  <ChickAvatarIcon className="w-8 h-8" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-extrabold text-base text-gray-900 dark:text-white">
+                      {isEnMode ? 'Conversation Feedback' : 'Đánh giá sau hội thoại'}
                     </h3>
                     {xpEarned > 0 && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300 border border-amber-300/80 dark:border-amber-800 text-xs font-black flex items-center space-x-1">
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300 border border-amber-300/80 dark:border-amber-800 text-[11px] font-black flex items-center gap-1">
                         <Zap className="w-3 h-3 fill-amber-500 text-amber-500" />
                         <span>+{xpEarned} XP</span>
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
-                    {feedbackReport?.summary ||
-                      `Hoàn thành kịch bản đối thoại "${scenario?.title}".`}
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                    {scenario?.title || (isEnMode ? 'Speaking Practice' : 'Luyện nói tiếng Anh')}
                   </p>
                 </div>
               </div>
-            </div>
 
-            {/* Khối Điểm mạnh & Điểm cần cải thiện */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/60 space-y-2">
-                <div className="font-extrabold text-emerald-800 dark:text-emerald-300 flex items-center space-x-1.5">
-                  <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>Điểm mạnh ghi nhận</span>
-                </div>
-                <ul className="space-y-1.5 text-gray-700 dark:text-gray-300 list-disc list-inside leading-relaxed">
-                  {(feedbackReport?.strengths?.length > 0
-                    ? feedbackReport.strengths
-                    : ['Phản hồi đúng ngữ cảnh giao tiếp và giữ đúng vai trò nhân vật.']
-                  ).map((item, idx) => (
-                    <li key={idx}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/60 space-y-2">
-                <div className="font-extrabold text-amber-800 dark:text-amber-300 flex items-center space-x-1.5">
-                  <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                  <span>Điểm cần cải thiện</span>
-                </div>
-                <ul className="space-y-1.5 text-gray-700 dark:text-gray-300 list-disc list-inside leading-relaxed">
-                  {(feedbackReport?.areasForImprovement?.length > 0
-                    ? feedbackReport.areasForImprovement
-                    : ['Mở rộng câu trả lời bằng các cấu trúc lịch sự để tự nhiên hơn.']
-                  ).map((item, idx) => (
-                    <li key={idx}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-
-            {/* Khối Gợi ý nâng cấp câu nói (Sentence Corrections) */}
-            {feedbackReport?.sentenceCorrections?.length > 0 && (
-              <div className="space-y-2.5 text-xs">
-                <h4 className="font-extrabold text-gray-900 dark:text-white uppercase tracking-wider text-[11px]">
-                  Gợi ý diễn đạt tự nhiên hơn ({feedbackReport.sentenceCorrections.length} câu)
-                </h4>
-                <div className="space-y-2.5">
-                  {feedbackReport.sentenceCorrections.map((corr, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3.5 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 space-y-2"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div className="space-y-1">
-                          <p className="text-gray-500 dark:text-gray-400 line-through">
-                            "{corr.userSentence}"
-                          </p>
-                          <p className="font-bold text-emerald-700 dark:text-emerald-400 text-sm">
-                            ➜ "{corr.betterSentence}"
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            tts.speak({
-                              id: `corr_${idx}`,
-                              text: corr.betterSentence,
-                              speakRate: tts.rate
-                            })
-                          }
-                          className="self-start sm:self-center px-2.5 py-1.5 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:text-emerald-600 flex items-center space-x-1 shrink-0"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                          <span>Nghe câu chuẩn</span>
-                        </button>
-                      </div>
-                      <p className="text-[11px] text-gray-600 dark:text-gray-300 italic">
-                        💡 {corr.explanation}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Khối Từ vựng hữu ích theo ngữ cảnh (Useful Vocabularies) */}
-            {feedbackReport?.usefulVocabularies?.length > 0 && (
-              <div className="space-y-2.5 text-xs">
-                <h4 className="font-extrabold text-gray-900 dark:text-white uppercase tracking-wider text-[11px]">
-                  Từ vựng & Cụm từ hữu ích trong phiên
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {feedbackReport.usefulVocabularies.map((voc, idx) => {
-                    const wordKey = voc.wordOrPhrase || voc.word;
-                    const isSaved = savedVocabs.has(wordKey);
-                    return (
-                      <div
-                        key={idx}
-                        className="p-3 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 flex items-start justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center space-x-1.5">
-                            <strong className="font-bold text-gray-900 dark:text-white truncate">
-                              {wordKey}
-                            </strong>
-                            {voc.phonetic && (
-                              <span className="text-[11px] font-mono text-gray-400">
-                                {voc.phonetic}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-gray-600 dark:text-gray-300 mt-0.5">
-                            {voc.meaning}
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleSaveVocab({
-                              word: wordKey,
-                              phonetic: voc.phonetic,
-                              meaning: voc.meaning,
-                              exampleSentence: voc.exampleSentence
-                            })
-                          }
-                          className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition flex items-center space-x-1 shrink-0 ${
-                            isSaved
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
-                              : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-emerald-500 hover:text-emerald-600'
-                          }`}
-                        >
-                          {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                          <span>{isSaved ? 'Đã lưu' : 'Lưu từ'}</span>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Nút điều hướng cuối Modal */}
-            <div className="flex space-x-2.5 pt-2 border-t border-gray-100 dark:border-gray-700">
               <button
                 type="button"
-                onClick={() => navigate('/scenarios')}
-                className="flex-1 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-bold shadow-md hover:from-emerald-700 hover:to-teal-700 transition"
+                onClick={() => setShowEvaluationModal(false)}
+                className="p-1.5 rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition cursor-pointer shrink-0"
+                title={isEnMode ? 'Close' : 'Đóng'}
               >
-                Về danh mục chủ đề
+                <X className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* Tabs: Nhận xét / Từ vựng / Ngữ pháp */}
+            <div className="px-4 sm:px-5 pt-2 pb-0 flex items-center gap-1.5 border-b border-gray-100 dark:border-gray-700 shrink-0 overflow-x-auto">
+              {[
+                {
+                  id: 'overview',
+                  icon: ThumbsUp,
+                  label: isEnMode ? 'Feedback' : 'Nhận xét'
+                },
+                {
+                  id: 'vocab',
+                  icon: BookOpen,
+                  label: isEnMode
+                    ? `Vocabulary (${evaluationData.unusedVocabularies.length + evaluationData.suggestedVocabularies.length})`
+                    : `Từ vựng (${evaluationData.unusedVocabularies.length + evaluationData.suggestedVocabularies.length})`
+                },
+                {
+                  id: 'grammar',
+                  icon: AlertCircle,
+                  label: isEnMode
+                    ? `Grammar (${evaluationData.grammarList.length})`
+                    : `Ngữ pháp (${evaluationData.grammarList.length})`
+                }
+              ].map((tab) => {
+                const TabIcon = tab.icon;
+                const active = evalModalTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setEvalModalTab(tab.id)}
+                    className={`px-3 py-2 text-xs font-extrabold border-b-2 transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                        : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200'
+                    }`}
+                  >
+                    <TabIcon className="w-3.5 h-3.5" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Nội dung Modal */}
+            <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3 text-xs">
+              {evalModalTab === 'overview' && (
+                <div className="divide-y divide-gray-100 dark:divide-gray-700/70 space-y-2.5">
+                  {evaluationData.pronunciationSummary && (
+                    <div className="space-y-2.5">
+                      <p className="font-extrabold text-gray-900 dark:text-white">
+                        {isEnMode ? 'Pronunciation Score' : 'Điểm phát âm'}
+                      </p>
+
+                      <PronunciationPieChart
+                        summary={evaluationData.pronunciationSummary}
+                        isEnMode={isEnMode}
+                      />
+
+                      <div className="space-y-1.5 pt-1">
+                        <p className="font-bold text-gray-800 dark:text-gray-200">
+                          {isEnMode ? 'Words to practice:' : 'Từ cần luyện phát âm thêm:'}
+                        </p>
+                        {Array.isArray(evaluationData.pronunciationSummary.mispronouncedWords) &&
+                        evaluationData.pronunciationSummary.mispronouncedWords.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {evaluationData.pronunciationSummary.mispronouncedWords.map((mw, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() =>
+                                  tts.speak({
+                                    id: `eval_pron_word_${idx}`,
+                                    text: mw.word,
+                                    speakRate: 0.85
+                                  })
+                                }
+                                title={
+                                  isEnMode
+                                    ? 'Click to hear native pronunciation'
+                                    : 'Nhấn để nghe phát âm chuẩn'
+                                }
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 hover:border-emerald-500 text-xs transition cursor-pointer"
+                              >
+                                <Volume2 className="w-3 h-3 text-emerald-600" />
+                                <span className="font-bold text-gray-900 dark:text-white">
+                                  {mw.word}
+                                </span>
+                                <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                                  {mw.accuracyScore}%
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                            {isEnMode
+                              ? 'Clear pronunciation across all recognized words.'
+                              : 'Các từ bạn phát âm trong phiên này đều khá rõ ràng.'}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className={`${evaluationData.pronunciationSummary ? 'pt-2.5' : ''} space-y-1`}>
+                    <p className="font-extrabold text-gray-900 dark:text-white">
+                      {isEnMode ? '1. What did you do well?' : '1. Bạn đã làm tốt điều gì?'}
+                    </p>
+                    <p className="text-gray-700 dark:text-gray-300 leading-relaxed">
+                      {evaluationData.whatWentWell}
+                    </p>
+                  </div>
+
+                  <div className="pt-2.5 space-y-1">
+                    <p className="font-extrabold text-gray-900 dark:text-white">
+                      {isEnMode ? '2. Where did you struggle?' : '2. Bạn gặp khó khăn ở đâu?'}
+                    </p>
+                    <p className="text-gray-700 dark:text-gray-300 leading-relaxed">
+                      {evaluationData.whereStruggled}
+                    </p>
+                  </div>
+
+                  <div className="pt-2.5 space-y-1">
+                    <p className="font-extrabold text-gray-900 dark:text-white">
+                      {isEnMode
+                        ? '3. What should you improve next time?'
+                        : '3. Lần tiếp theo bạn cần cải thiện gì?'}
+                    </p>
+                    <p className="text-gray-700 dark:text-gray-300 leading-relaxed">
+                      {evaluationData.nextTimeImprove}
+                    </p>
+                  </div>
+
+                  {evaluationData.communicationNote && (
+                    <div className="pt-2.5 space-y-1">
+                      <p className="font-extrabold text-gray-900 dark:text-white">
+                        {isEnMode ? 'Communication note' : 'Mức độ giao tiếp'}
+                      </p>
+                      <p className="text-gray-700 dark:text-gray-300 leading-relaxed">
+                        {evaluationData.communicationNote}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {evalModalTab === 'vocab' && (
+                <div className="space-y-3.5">
+                  {/* Từ vựng cần ôn tập thêm */}
+                  <div className="space-y-2">
+                    <h4 className="font-extrabold text-gray-900 dark:text-white text-xs">
+                      {isEnMode
+                        ? `Vocabulary to review (${evaluationData.unusedVocabularies.length})`
+                        : `Từ vựng ôn tập thêm (${evaluationData.unusedVocabularies.length})`}
+                    </h4>
+                    {evaluationData.unusedVocabularies.length > 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {evaluationData.unusedVocabularies.map((voc, idx) => {
+                          const wordKey = voc.word || voc.wordOrPhrase;
+                          const isSaved = savedVocabs.has(wordKey);
+                          return (
+                            <div
+                              key={idx}
+                              className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 flex items-start justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <strong className="font-bold text-gray-900 dark:text-white">
+                                    {wordKey}
+                                  </strong>
+                                  {voc.phonetic && (
+                                    <span className="text-[11px] font-mono text-gray-400">
+                                      {voc.phonetic}
+                                    </span>
+                                  )}
+                                </div>
+                                {voc.meaning && (
+                                  <p className="text-[11px] text-gray-600 dark:text-gray-300 mt-0.5">
+                                    {voc.meaning}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    tts.speak({
+                                      id: `eval_voc_${idx}`,
+                                      text: wordKey,
+                                      speakRate: tts.rate
+                                    })
+                                  }
+                                  className="p-1 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 hover:text-emerald-600 cursor-pointer"
+                                  title={isEnMode ? 'Listen' : 'Nghe'}
+                                >
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSaveVocab({
+                                      word: wordKey,
+                                      phonetic: voc.phonetic,
+                                      meaning: voc.meaning,
+                                      exampleSentence: voc.exampleSentence
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-lg border text-[11px] font-bold transition flex items-center gap-1 cursor-pointer ${
+                                    isSaved
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
+                                      : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-emerald-500 hover:text-emerald-600'
+                                  }`}
+                                >
+                                  {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                                  <span>{isSaved ? (isEnMode ? 'Saved' : 'Đã lưu') : (isEnMode ? 'Save' : 'Lưu')}</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                        {isEnMode
+                          ? 'Great! You used all key vocabulary from this topic.'
+                          : 'Tuyệt vời! Bạn đã vận dụng hết các từ vựng chính của chủ đề.'}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Gợi ý từ vựng bổ sung */}
+                  {evaluationData.suggestedVocabularies.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-700/70">
+                      <h4 className="font-extrabold text-emerald-700 dark:text-emerald-400 text-xs">
+                        {isEnMode
+                          ? `Suggested vocabulary (${evaluationData.suggestedVocabularies.length})`
+                          : `Gợi ý từ vựng (${evaluationData.suggestedVocabularies.length})`}
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {evaluationData.suggestedVocabularies.map((voc, idx) => {
+                          const wordKey = voc.word;
+                          const isSaved = savedVocabs.has(wordKey);
+                          return (
+                            <div
+                              key={idx}
+                              className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 flex items-start justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <strong className="font-bold text-gray-900 dark:text-white">
+                                    {wordKey}
+                                  </strong>
+                                  {voc.phonetic && (
+                                    <span className="text-[11px] font-mono text-gray-400">
+                                      {voc.phonetic}
+                                    </span>
+                                  )}
+                                </div>
+                                {voc.meaning && (
+                                  <p className="text-[11px] text-gray-600 dark:text-gray-300 mt-0.5">
+                                    {voc.meaning}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    tts.speak({
+                                      id: `eval_sug_voc_${idx}`,
+                                      text: wordKey,
+                                      speakRate: tts.rate
+                                    })
+                                  }
+                                  className="p-1 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 hover:text-emerald-600 cursor-pointer"
+                                  title={isEnMode ? 'Listen' : 'Nghe'}
+                                >
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSaveVocab({
+                                      word: wordKey,
+                                      phonetic: voc.phonetic,
+                                      meaning: voc.meaning,
+                                      exampleSentence: voc.exampleSentence
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-lg border text-[11px] font-bold transition flex items-center gap-1 cursor-pointer ${
+                                    isSaved
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
+                                      : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-emerald-500 hover:text-emerald-600'
+                                  }`}
+                                >
+                                  {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                                  <span>{isSaved ? (isEnMode ? 'Saved' : 'Đã lưu') : (isEnMode ? 'Save' : 'Lưu')}</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {evalModalTab === 'grammar' && (
+                <div className="space-y-3.5">
+                  {/* Sửa lỗi ngữ pháp */}
+                  <div className="space-y-2">
+                    <h4 className="font-extrabold text-gray-900 dark:text-white text-xs">
+                      {isEnMode
+                        ? `Grammar corrections (${evaluationData.grammarList.length})`
+                        : `Sửa lỗi ngữ pháp (${evaluationData.grammarList.length})`}
+                    </h4>
+                    {evaluationData.grammarList.length > 0 ? (
+                      <div className="space-y-2">
+                        {evaluationData.grammarList.map((corr, idx) => {
+                          const correctedText = corr.correctedSentence || corr.betterSentence;
+                          return (
+                            <div
+                              key={idx}
+                              className="p-3 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 space-y-1"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="space-y-0.5 min-w-0">
+                                  <p className="text-gray-500 dark:text-gray-400 line-through">
+                                    &ldquo;{corr.userSentence}&rdquo;
+                                  </p>
+                                  <p className="font-bold text-emerald-700 dark:text-emerald-400 text-xs sm:text-sm">
+                                    → &ldquo;{correctedText}&rdquo;
+                                  </p>
+                                </div>
+                                {correctedText && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      tts.speak({
+                                        id: `modal_corr_${idx}`,
+                                        text: correctedText,
+                                        speakRate: tts.rate
+                                      })
+                                    }
+                                    className="px-2 py-1 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:text-emerald-600 flex items-center gap-1 shrink-0 cursor-pointer"
+                                  >
+                                    <Volume2 className="w-3.5 h-3.5" />
+                                    <span>{isEnMode ? 'Listen' : 'Nghe'}</span>
+                                  </button>
+                                )}
+                              </div>
+                              {corr.explanation && (
+                                <p className="text-[11px] text-gray-600 dark:text-gray-300 leading-relaxed">
+                                  {corr.explanation}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                        {isEnMode
+                          ? 'No notable grammar errors detected in your messages.'
+                          : 'Không phát hiện lỗi ngữ pháp đáng kể nào trong các câu bạn đã nói.'}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Gợi ý ngữ pháp & mẫu câu */}
+                  {evaluationData.suggestedGrammarItems.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-700/70">
+                      <h4 className="font-extrabold text-emerald-700 dark:text-emerald-400 text-xs">
+                        {isEnMode
+                          ? `Grammar & sentence suggestions (${evaluationData.suggestedGrammarItems.length})`
+                          : `Gợi ý ngữ pháp & mẫu câu (${evaluationData.suggestedGrammarItems.length})`}
+                      </h4>
+                      <div className="space-y-2">
+                        {evaluationData.suggestedGrammarItems.map((item, idx) => (
+                          <div
+                            key={idx}
+                            className="p-3 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 flex items-start justify-between gap-2"
+                          >
+                            <div className="space-y-0.5 min-w-0">
+                              <p className="font-bold text-gray-900 dark:text-white text-xs sm:text-sm">
+                                {item.title}
+                              </p>
+                              {item.subtitle && (
+                                <p className="text-[11px] text-gray-600 dark:text-gray-300">
+                                  {item.subtitle}
+                                </p>
+                              )}
+                              {item.note && (
+                                <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                                  {item.note}
+                                </p>
+                              )}
+                            </div>
+                            {item.speakText && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  tts.speak({
+                                    id: `eval_gram_sug_${idx}`,
+                                    text: item.speakText,
+                                    speakRate: tts.rate
+                                  })
+                                }
+                                className="px-2 py-1 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:text-emerald-600 flex items-center gap-1 shrink-0 cursor-pointer"
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                                <span>{isEnMode ? 'Listen' : 'Nghe'}</span>
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Footer Actions */}
+            <div className="px-4 sm:px-5 py-3 border-t border-gray-100 dark:border-gray-700 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-gray-50/70 dark:bg-gray-900/40">
+              <button
+                type="button"
+                onClick={() => setShowEvaluationModal(false)}
+                className="px-3.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 text-xs font-bold transition cursor-pointer"
+              >
+                {isEnMode ? 'Inspect on chat' : 'Xem trên hội thoại'}
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleReplayScenario}
+                  disabled={isReplaying}
+                  className="px-3.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className={`w-3.5 h-3.5 ${isReplaying ? 'animate-spin' : ''}`} />
+                  <span>{isEnMode ? 'Practice Again' : 'Luyện lại'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/scenarios')}
+                  className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-bold shadow-sm hover:from-emerald-700 hover:to-teal-700 transition cursor-pointer"
+                >
+                  {isEnMode ? 'Other Topics' : 'Chủ đề khác'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

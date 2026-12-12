@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { X, Sparkles, Plus, Loader2 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
+import {
+  SCENARIO_CATEGORIES,
+  getScenarioCategoryIcon
+} from '../../utils/scenarioCategories';
 
 export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess, onCreateScenario }) {
   const { language } = useLanguage();
@@ -9,18 +13,15 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess, 
   const [category, setCategory] = useState('Daily Life');
   const [cefrLevel, setCefrLevel] = useState('A2');
   const [contextDescription, setContextDescription] = useState('');
-  const [aiRole, setAiRole] = useState('Assistant');
-  const [userRole, setUserRole] = useState('Customer');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   if (!isOpen) return null;
 
-  const categories = [
-    { id: 'Daily Life', label: isEnMode ? '☕ Daily Life' : '☕ Đời sống' },
-    { id: 'Travel', label: isEnMode ? '✈️ Travel' : '✈️ Du lịch' },
-    { id: 'Work', label: isEnMode ? '💼 Work' : '💼 Công việc' },
-  ];
+  const categories = SCENARIO_CATEGORIES.map((c) => ({
+    id: c.value,
+    label: `${c.icon} ${isEnMode ? c.labelEn : c.labelVi}`
+  }));
 
   const cefrLevels = ['A1', 'A2', 'B1', 'B2', 'C1'];
 
@@ -49,11 +50,11 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess, 
           category,
           cefrLevel,
           contextDescription: contextDescription.trim(),
-          aiRole: aiRole.trim() || 'AI Partner',
-          userRole: userRole.trim() || 'Learner',
-          icon: category === 'Travel' ? '✈️' : category === 'Work' ? '💼' : '☕',
+          icon: getScenarioCategoryIcon(category),
         });
       }
+      setTitle('');
+      setContextDescription('');
       onClose();
     } catch (err) {
       setError(
@@ -117,13 +118,13 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess, 
             <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
               {isEnMode ? 'Category' : 'Chủ đề'}
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {categories.map((cat) => (
                 <button
                   type="button"
                   key={cat.id}
                   onClick={() => setCategory(cat.id)}
-                  className={`py-2 rounded-2xl text-xs font-bold border transition ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
                     category === cat.id
                       ? 'bg-primary-600 text-white border-primary-600 shadow-sm'
                       : 'bg-gray-50 dark:bg-gray-700/50 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-600'
@@ -177,34 +178,6 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess, 
             />
           </div>
 
-          {/* Vai trò AI & Bạn */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-                {isEnMode ? 'AI Role' : 'Vai trò của AI'}
-              </label>
-              <input
-                type="text"
-                value={aiRole}
-                onChange={(e) => setAiRole(e.target.value)}
-                placeholder="e.g. Station Officer"
-                className="w-full px-3 py-2 rounded-2xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 transition"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-                {isEnMode ? 'Your Role' : 'Vai trò của bạn'}
-              </label>
-              <input
-                type="text"
-                value={userRole}
-                onChange={(e) => setUserRole(e.target.value)}
-                placeholder="e.g. Commuter"
-                className="w-full px-3 py-2 rounded-2xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 transition"
-              />
-            </div>
-          </div>
-
           {/* Footer Submit */}
           <div className="pt-3 border-t border-gray-100 dark:border-gray-700 flex items-center justify-end space-x-3">
             <button
@@ -222,11 +195,10 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess, 
               {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{isEnMode ? 'Creating...' : 'Đang khởi tạo...'}</span>
+                  <span>{isEnMode ? 'Generating roles...' : 'AI đang phân vai & tạo...'}</span>
                 </>
               ) : (
                 <>
-                  <Plus className="w-4 h-4" />
                   <span>{isEnMode ? 'Create & Start' : 'Tạo & Bắt đầu'}</span>
                 </>
               )}

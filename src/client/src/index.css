@@ -26,3 +26,143 @@
   @apply bg-gray-400 dark:bg-gray-600;
 }
 
+@keyframes slideUpSoft {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-slideUpSoft {
+  animation: slideUpSoft 0.22s ease-out both;
+}
+
+@keyframes shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.animate-shake {
+  animation: shake 0.42s ease-in-out both;
+}
+
+@keyframes popBurst {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.75);
+  }
+  60% {
+    opacity: 0.7;
+    transform: scale(1.45);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+.animate-popBurst {
+  animation: popBurst 0.42s ease-out forwards;
+}
+
+@keyframes plankFlyIn {
+  0% {
+    opacity: 0;
+    transform: translateY(64px) scale(0.92);
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-plankFlyIn {
+  animation: plankFlyIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes mascotRunHop {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.animate-mascotRunHop {
+  animation: mascotRunHop 0.28s ease-in-out 3;
+}
+
+.wood-plank-surface {
+  background-color: #d9934c;
+  background-image:
+    repeating-linear-gradient(
+      178deg,
+      rgba(120, 53, 15, 0.08) 0px,
+      rgba(120, 53, 15, 0.08) 2px,
+      transparent 2px,
+      transparent 11px
+    ),
+    linear-gradient(180deg, #f3c485 0%, #dfa055 52%, #c98137 100%);
+}
+
+.dark .wood-plank-surface {
+  background-color: #783f15;
+  background-image:
+    repeating-linear-gradient(
+      178deg,
+      rgba(255, 237, 213, 0.06) 0px,
+      rgba(255, 237, 213, 0.06) 2px,
+      transparent 2px,
+      transparent 11px
+    ),
+    linear-gradient(180deg, #925220 0%, #783f15 55%, #5c2e0e 100%);
+}
+
+.wood-plank-mini {
+  background-color: #c98137;
+  background-image:
+    repeating-linear-gradient(
+      180deg,
+      rgba(120, 53, 15, 0.14) 0px,
+      rgba(120, 53, 15, 0.14) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    linear-gradient(180deg, #efb770 0%, #d1893e 55%, #a86220 100%);
+}
+
+.dark .wood-plank-mini {
+  background-color: #925220;
+  background-image:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 237, 213, 0.12) 0px,
+      rgba(255, 237, 213, 0.12) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    linear-gradient(180deg, #b86c2d 0%, #8a4b19 55%, #69340d 100%);
+}
+

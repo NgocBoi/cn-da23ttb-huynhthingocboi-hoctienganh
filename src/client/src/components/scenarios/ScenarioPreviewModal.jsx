@@ -1,284 +1,299 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import {
   X,
-  Volume2,
   Target,
   Users,
   BookOpen,
-  Mic,
+  MessageSquareText,
   ArrowRight,
+  ArrowLeft,
   CheckCircle2,
-  Languages
+  RotateCcw,
+  Play,
+  Sparkles
 } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { getScenarioCategoryLabel } from '../../utils/scenarioCategories';
+import { getScenarioJourneyContent, getScenarioCoverImage } from '../../utils/journeyContent';
+import { getScenarioProgress, getPhaseLabel } from '../../utils/learningProgressStorage';
 
 export default function ScenarioPreviewModal({
   scenario,
   isOpen = true,
+  savedProgress: propSavedProgress = null,
   onClose,
   onStartPractice,
+  onResumePractice,
   onStart
 }) {
+  const { user } = useAuth();
   const { language } = useLanguage();
   const isEnMode = language === 'en';
+  const text = (vi, en) => (isEnMode ? en : vi);
 
-  const [playingWord, setPlayingWord] = useState(null);
-  const [showAlternateContext, setShowAlternateContext] = useState(false);
   const startAction = onStartPractice || onStart;
-
-  useEffect(() => {
-    setShowAlternateContext(false);
-  }, [scenario?._id, scenario?.slug]);
 
   if (!scenario || isOpen === false) return null;
 
-  // Xử lý hiển thị mục tiêu theo ngôn ngữ: 
-  // - English mode: "Greet the barista politely"
-  // - Vietnamese mode: "Chào hỏi nhân viên lịch sự"
+  const { vocabularies, patterns } = getScenarioJourneyContent(scenario);
+  const coverImage = getScenarioCoverImage(scenario);
+  const savedProgress = propSavedProgress || getScenarioProgress(user, scenario);
+
   const formatObjective = (obj, isEn) => {
     if (!obj) return '';
     if (typeof obj === 'object') {
-      return isEn ? (obj.en || obj.text || '') : (obj.vi || obj.text || obj.en || '');
+      return isEn ? obj.en || obj.text || '' : obj.vi || obj.text || obj.en || '';
     }
     if (typeof obj === 'string') {
       const match = obj.match(/^(.*?)\s*\((.*?)\)\s*$/);
       if (match) {
         const enPart = match[1].trim();
         const viPart = match[2].trim();
-        return isEn ? enPart : (viPart || enPart);
+        return isEn ? enPart : viPart || enPart;
       }
       return obj;
     }
     return String(obj);
   };
 
-  // Phát âm từ vựng bằng Web Speech Synthesis
-  const handlePronounce = (text, wordId) => {
-    if (!('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-US';
-    utterance.rate = 0.9;
-    utterance.onstart = () => setPlayingWord(wordId);
-    utterance.onend = () => setPlayingWord(null);
-    utterance.onerror = () => setPlayingWord(null);
-    window.speechSynthesis.speak(utterance);
-  };
+  const categoryName = getScenarioCategoryLabel(scenario.category, isEnMode);
 
-  // Chuẩn hóa tên danh mục theo ngôn ngữ
-  const categoryLabelMap = {
-    'Daily Life': isEnMode ? 'Daily Life' : 'Đời sống',
-    Travel: isEnMode ? 'Travel' : 'Du lịch',
-    Work: isEnMode ? 'Work' : 'Công việc'
-  };
-
-  const categoryName =
-    categoryLabelMap[scenario.category] ||
-    scenario.category ||
-    (isEnMode ? 'Conversation' : 'Giao tiếp');
-
-  // Màu sắc badge CEFR đồng bộ với hệ thống
   const cefrBadgeStyles = {
-    A1: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-    A2: 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30',
-    B1: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
-    B2: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30',
-    C1: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30',
-    C2: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30'
+    A1: 'bg-emerald-500 text-white',
+    A2: 'bg-teal-500 text-white',
+    B1: 'bg-sky-500 text-white',
+    B2: 'bg-indigo-500 text-white',
+    C1: 'bg-purple-500 text-white',
+    C2: 'bg-rose-500 text-white'
   };
 
   const currentCefrStyle = cefrBadgeStyles[scenario.cefrLevel] || cefrBadgeStyles.A1;
+  const description = isEnMode
+    ? scenario.contextDescription || scenario.contextDescriptionVi
+    : scenario.contextDescriptionVi || scenario.contextDescription;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-      <div className="relative w-full max-w-2xl bg-white dark:bg-gray-800 rounded-3xl shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden transform transition-all my-8 max-h-[90vh] flex flex-col">
-        {/* 1. HEADER MODAL */}
-        <div className="p-6 pb-4 border-b border-gray-100 dark:border-gray-700/80 flex items-start justify-between gap-4 sticky top-0 bg-white/95 dark:bg-gray-800/95 backdrop-blur-md z-10">
-          <div className="flex items-start space-x-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800/60 flex items-center justify-center text-2xl shadow-inner shrink-0">
-              {scenario.icon || '💬'}
-            </div>
-            <div>
-              <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                <span
-                  className={`px-2.5 py-0.5 rounded-xl text-xs font-black border ${currentCefrStyle}`}
-                >
-                  {scenario.cefrLevel || 'A1'}
-                </span>
-                <span className="px-2.5 py-0.5 rounded-xl text-xs font-bold bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">
-                  {categoryName}
-                </span>
-              </div>
-              <h2 className="text-xl font-extrabold text-gray-900 dark:text-white mt-1.5 leading-snug">
-                {scenario.title}
-              </h2>
-              {scenario.titleVi && !isEnMode && (
-                <p className="text-xs text-gray-500 dark:text-gray-400 font-medium mt-0.5">
-                  {scenario.titleVi}
-                </p>
-              )}
-            </div>
-          </div>
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center animate-fadeIn">
+      <div className="relative w-full max-w-2xl bg-white dark:bg-gray-800 rounded-3xl shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden transform transition-all my-6 max-h-[92vh] flex flex-col">
+        {/* 1. HÌNH ẢNH ĐẠI DIỆN TÌNH HUỐNG */}
+        <div className="relative h-44 sm:h-52 w-full bg-gray-100 dark:bg-gray-900 shrink-0 overflow-hidden">
+          <img
+            src={coverImage}
+            alt={scenario.title}
+            className="w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-black/15" />
 
+          {/* Nút đóng góc trên */}
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 rounded-xl text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition"
-            title={isEnMode ? 'Close' : 'Đóng cửa sổ'}
+            className="absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center backdrop-blur-sm transition cursor-pointer"
+            title={text('Quay lại', 'Back')}
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
+
+          {/* Badge trình độ & danh mục + Tên chủ đề trên ảnh */}
+          <div className="absolute bottom-4 left-5 right-5 text-white space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${currentCefrStyle}`}>
+                {scenario.cefrLevel || 'A1'}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-white/20 backdrop-blur-sm">
+                {categoryName}
+              </span>
+            </div>
+            <h2 className="text-xl sm:text-2xl font-extrabold leading-tight drop-shadow-sm">
+              {scenario.title}
+            </h2>
+            {scenario.titleVi && !isEnMode && (
+              <p className="text-xs text-white/85 font-medium">{scenario.titleVi}</p>
+            )}
+          </div>
         </div>
 
-        {/* 2. BODY MODAL (CUỘN NỘI DUNG) */}
-        <div className="p-6 space-y-6 overflow-y-auto">
-          {/* Bối cảnh tình huống hiển thị chuẩn theo ngôn ngữ (VI mode: Tiếng Việt, EN mode: Tiếng Anh) */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h4 className="text-[11px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                {isEnMode ? 'Scenario Context' : 'Bối cảnh giao tiếp'}
-              </h4>
+        {/* 2. BODY MODAL */}
+        <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1">
+          {/* Mô tả ngắn về tình huống */}
+          {description && (
+            <p className="text-sm text-gray-700 dark:text-gray-200 leading-relaxed">
+              {description}
+            </p>
+          )}
+
+          {/* Số lượng từ vựng và mẫu câu sẽ học */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <BookOpen className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-base font-extrabold text-gray-900 dark:text-white leading-none">
+                  {vocabularies.length} {text('Từ vựng', 'Words')}
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                  {text('Thẻ Flashcard & phát âm', 'Flashcards & pronunciation')}
+                </p>
+              </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200/80 dark:border-gray-700 text-sm leading-relaxed">
-              <p className="font-semibold text-gray-900 dark:text-gray-100">
-                {isEnMode
-                  ? (showAlternateContext
-                      ? scenario.contextDescriptionVi || scenario.contextDescription
-                      : scenario.contextDescription || scenario.contextDescriptionVi)
-                  : (showAlternateContext
-                      ? scenario.contextDescription || scenario.contextDescriptionVi
-                      : scenario.contextDescriptionVi || scenario.contextDescription)}
-              </p>
+            <div className="p-3.5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-800/50 flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                <MessageSquareText className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-base font-extrabold text-gray-900 dark:text-white leading-none">
+                  {patterns.length} {text('Mẫu câu', 'Patterns')}
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                  {text('Cấu trúc & mục đích dùng', 'Structure & usage')}
+                </p>
+              </div>
             </div>
           </div>
 
-          {/* Phân vai đàm thoại hai bên */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-4 rounded-2xl bg-primary-50/70 dark:bg-primary-950/40 border border-primary-200/80 dark:border-primary-800/50">
-              <div className="flex items-center space-x-2 text-primary-700 dark:text-primary-300 text-xs font-bold mb-1">
-                <Users className="w-4 h-4" />
-                <span>{isEnMode ? 'AI Partner Role' : 'Vai trò của AI'}</span>
+          {/* Phân vai */}
+          {(scenario.aiRole || scenario.userRole) && (
+            <div className="flex flex-wrap items-center gap-4 px-4 py-2.5 rounded-2xl bg-gray-50 dark:bg-gray-900/50 border border-gray-200/70 dark:border-gray-700/70 text-xs">
+              <div className="flex items-center gap-1.5 text-gray-600 dark:text-gray-300">
+                <Users className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{text('Vai AI:', 'AI Role:')}</span>
+                <strong className="text-gray-900 dark:text-white">{scenario.aiRole || 'Partner'}</strong>
               </div>
-              <p className="font-extrabold text-sm text-gray-900 dark:text-white">
-                {scenario.aiRole}
-              </p>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/50">
-              <div className="flex items-center space-x-2 text-emerald-700 dark:text-emerald-300 text-xs font-bold mb-1">
-                <Users className="w-4 h-4" />
-                <span>{isEnMode ? 'Your Role' : 'Vai trò của bạn'}</span>
+              <div className="flex items-center gap-1.5 text-gray-600 dark:text-gray-300">
+                <Users className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{text('Vai của bạn:', 'Your Role:')}</span>
+                <strong className="text-gray-900 dark:text-white">{scenario.userRole || 'Learner'}</strong>
               </div>
-              <p className="font-extrabold text-sm text-gray-900 dark:text-white">
-                {scenario.userRole}
-              </p>
             </div>
-          </div>
+          )}
 
-          {/* Mục tiêu giao tiếp cần đạt */}
+          {/* Mục tiêu giao tiếp */}
           {scenario.objectives && scenario.objectives.length > 0 && (
-            <div className="space-y-2.5">
-              <h4 className="text-[11px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400 flex items-center space-x-1.5">
-                <Target className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                <span>{isEnMode ? 'Conversation Objectives' : 'Mục tiêu cần hoàn thành'}</span>
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
+                <Target className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{text('Mục tiêu bài học', 'Lesson Objectives')}</span>
               </h4>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {scenario.objectives.map((obj, idx) => (
                   <div
                     key={idx}
-                    className="p-3 rounded-xl bg-gray-50 dark:bg-gray-900/40 border border-gray-200/70 dark:border-gray-700/70 flex items-start space-x-2.5 text-xs text-gray-800 dark:text-gray-200"
+                    className="px-3 py-2 rounded-xl bg-gray-50 dark:bg-gray-900/40 border border-gray-200/60 dark:border-gray-700/60 flex items-start gap-2 text-xs text-gray-800 dark:text-gray-200"
                   >
-                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                    <span className="leading-relaxed font-medium">
-                      {formatObjective(obj, isEnMode)}
-                    </span>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed">{formatObjective(obj, isEnMode)}</span>
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          {/* Từ vựng & Mẫu câu trọng tâm (Không cần nút translate ở English mode) */}
-          {scenario.sampleVocabularies && scenario.sampleVocabularies.length > 0 && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-[11px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400 flex items-center space-x-1.5">
-                  <BookOpen className="w-4 h-4 text-primary-600 dark:text-primary-400" />
-                  <span>
-                    {isEnMode ? 'Sample Vocabularies & Phrases' : 'Từ vựng & Mẫu câu gợi ý'}
-                  </span>
-                </h4>
-
-               
-              </div>
-
+          {/* Mẹo giao tiếp tự nhiên (nếu có) */}
+          {Array.isArray(scenario.communicationTips) && scenario.communicationTips.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                <span>{text('Mẹo nói tự nhiên', 'Natural Speaking Tips')}</span>
+              </h4>
               <div className="space-y-2">
-                {scenario.sampleVocabularies.map((item, idx) => {
-                  return (
-                    <div
-                      key={idx}
-                      className="p-3.5 rounded-2xl bg-gray-50 dark:bg-gray-900/40 border border-gray-200/80 dark:border-gray-700/80 flex items-start justify-between gap-3"
-                    >
-                      <div className="space-y-1 flex-1">
-                        <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                          <span className="font-extrabold text-sm text-gray-900 dark:text-white">
-                            {item.wordOrPhrase}
+                {scenario.communicationTips.map((tip, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-800/40 space-y-1 text-xs"
+                  >
+                    {(tip.textbook || tip.natural) && (
+                      <div className="flex flex-wrap items-center gap-1.5 leading-snug">
+                        {tip.textbook && (
+                          <span className="line-through text-gray-400 dark:text-gray-500">
+                            {tip.textbook}
                           </span>
-                          {item.phonetic && (
-                            <span className="text-xs font-mono text-gray-500 dark:text-gray-400">
-                              {item.phonetic}
-                            </span>
-                          )}
-                          {!isEnMode && item.meaning && (
-                            <span className="text-xs text-primary-600 dark:text-primary-400 font-bold">
-                              • {item.meaning}
-                            </span>
-                          )}
-                        </div>
-                        {item.exampleSentence && (
-                          <p className="text-xs text-gray-600 dark:text-gray-300 italic">
-                            "{item.exampleSentence}"
-                          </p>
+                        )}
+                        {tip.textbook && tip.natural && (
+                          <span className="text-gray-400">→</span>
+                        )}
+                        {tip.natural && (
+                          <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                            {tip.natural}
+                          </span>
                         )}
                       </div>
+                    )}
+                    {(tip.noteVi || tip.noteEn) && (
+                      <p className="text-[11px] text-gray-600 dark:text-gray-300 leading-relaxed">
+                        {isEnMode ? tip.noteEn || tip.noteVi : tip.noteVi || tip.noteEn}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
-                      <div className="flex items-center space-x-1.5 shrink-0">
-                        <button
-                          onClick={() => handlePronounce(item.wordOrPhrase, idx)}
-                          className={`p-2 rounded-xl transition shrink-0 ${
-                            playingWord === idx
-                              ? 'bg-primary-600 text-white shadow-sm'
-                              : 'bg-white dark:bg-gray-800 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400 border border-gray-200 dark:border-gray-700 shadow-xs'
-                          }`}
-                          title={isEnMode ? 'Listen pronunciation' : 'Nghe phát âm từ này'}
-                        >
-                          <Volume2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+          {/* Trạng thái tiến trình đang học dở */}
+          {savedProgress && (
+            <div className="p-3.5 rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-center justify-between gap-3 text-xs">
+              <div className="space-y-0.5">
+                <p className="font-bold text-amber-800 dark:text-amber-300">
+                  {text('Bạn có tiến trình đang học dở', 'Saved progress available')}
+                </p>
+                <p className="text-[11px] text-amber-700/80 dark:text-amber-400/80">
+                  {text('Đang ở bước:', 'Current stage:')}{' '}
+                  <strong>{getPhaseLabel(savedProgress.currentPhase, isEnMode)}</strong>
+                  {savedProgress.viewedVocabWords?.length > 0 && (
+                    <> · {savedProgress.viewedVocabWords.length}/{vocabularies.length} {text('từ', 'words')}</>
+                  )}
+                </p>
               </div>
             </div>
           )}
         </div>
 
-        {/* 3. FOOTER ACTIONS */}
-        <div className="p-5 border-t border-gray-100 dark:border-gray-700/80 bg-gray-50/90 dark:bg-gray-850/90 backdrop-blur-md flex items-center justify-end space-x-3 sticky bottom-0 z-10">
+        {/* 3. FOOTER: HAI HÀNH ĐỘNG CHÍNH (QUAY LẠI & BẮT ĐẦU HỌC) */}
+        <div className="p-4 sm:p-5 border-t border-gray-100 dark:border-gray-700/80 bg-gray-50/90 dark:bg-gray-850/90 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 sticky bottom-0 z-10">
           <button
+            type="button"
             onClick={onClose}
-            className="px-5 py-2.5 rounded-xl text-xs font-bold text-gray-600 dark:text-gray-300 hover:bg-gray-200/60 dark:hover:bg-gray-700 transition"
+            className="px-4 py-2.5 rounded-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition flex items-center gap-1.5 cursor-pointer"
           >
-            {isEnMode ? 'Close' : 'Đóng'}
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{text('Quay lại', 'Back')}</span>
           </button>
-          <button
-            onClick={() => startAction && startAction(scenario)}
-            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-primary-600 to-emerald-600 hover:from-primary-700 hover:to-emerald-700 text-white font-extrabold text-xs shadow-md shadow-primary-600/20 transition flex items-center space-x-2"
-          >
-            <Mic className="w-4 h-4" />
-            <span>{isEnMode ? 'Start Speaking Now' : 'Bắt đầu luyện nói ngay'}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+
+          <div className="flex items-center gap-2">
+            {savedProgress && (
+              <button
+                type="button"
+                onClick={() => startAction && startAction(scenario, { forceRestart: true })}
+                className="px-3.5 py-2.5 rounded-full text-xs font-semibold text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-white hover:bg-gray-200/50 dark:hover:bg-gray-700/50 transition flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{text('Học lại từ đầu', 'Start over')}</span>
+              </button>
+            )}
+
+            {savedProgress && onResumePractice ? (
+              <button
+                type="button"
+                onClick={() => onResumePractice(scenario, savedProgress)}
+                className="px-6 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>{text('Tiếp tục học', 'Continue learning')}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => startAction && startAction(scenario)}
+                className="px-6 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>{text('Bắt đầu học', 'Start learning')}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

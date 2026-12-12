@@ -2,7 +2,7 @@ import * as placementService from '../services/placementService.js';
 
 export const getQuestions = async (req, res, next) => {
   try {
-    const data = await placementService.getPlacementQuestions();
+    const data = await placementService.getPlacementQuestions(req.user?._id);
     res.status(200).json({
       message: 'Lấy ngân hàng câu hỏi thành công',
       data,

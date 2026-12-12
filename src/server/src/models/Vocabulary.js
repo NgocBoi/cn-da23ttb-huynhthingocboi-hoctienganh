@@ -33,12 +33,51 @@ const vocabularySchema = new mongoose.Schema(
       trim: true,
       default: ''
     },
+    exampleTranslation: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    description: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    audioUrl: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     scenarioId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Scenario',
       default: null
     },
+    scenarioIds: {
+      type: [
+        {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'Scenario'
+        }
+      ],
+      default: []
+    },
     collectionName: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    sourceType: {
+      type: String,
+      enum: ['scenario', 'preset', 'custom', 'manual'],
+      default: 'manual'
+    },
+    sourceDataset: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    cefrLevel: {
       type: String,
       trim: true,
       default: ''
@@ -51,6 +90,16 @@ const vocabularySchema = new mongoose.Schema(
     reviewCount: {
       type: Number,
       default: 0
+    },
+    lastReviewAccuracy: {
+      type: Number,
+      min: 0,
+      max: 100,
+      default: null
+    },
+    lastReviewedAt: {
+      type: Date,
+      default: null
     },
     nextReviewAt: {
       type: Date,
@@ -65,6 +114,8 @@ const vocabularySchema = new mongoose.Schema(
 // Compound index cho truy vấn nhiệm vụ hôm nay và tìm kiếm nhanh
 vocabularySchema.index({ userId: 1, nextReviewAt: 1, masteryStatus: 1 });
 vocabularySchema.index({ userId: 1, word: 1 }, { unique: true });
+vocabularySchema.index({ userId: 1, scenarioIds: 1 });
+vocabularySchema.index({ userId: 1, collectionName: 1 });
 
 export const Vocabulary = mongoose.model('Vocabulary', vocabularySchema);
 export default Vocabulary;

@@ -4,11 +4,18 @@ import Scenario from '../models/Scenario.js';
 import Vocabulary from '../models/Vocabulary.js';
 import SpeakingTimeLog from '../models/SpeakingTimeLog.js';
 import { getUserGamificationProfile } from '../services/gamificationService.js';
-import { getWeeklySpeakingStats, syncSpeakingTimeForSession } from '../services/speakingTimeService.js';
+import { getEffectiveStreakDays } from '../utils/streakUtils.js';
+import {
+  getWeeklySpeakingStats,
+  syncSpeakingTimeForSession,
+  getWeekRangeBounds
+} from '../services/speakingTimeService.js';
+import { recommendScenariosForProfile } from '../services/onboardingSurveyService.js';
 
 export const getDashboardSummary = async (req, res, next) => {
   try {
     const userId = req.user._id;
+    const { weekStart } = req.query;
 
     // 1. Thông tin người dùng
     const user = await User.findById(userId).select('-passwordHash');
@@ -42,88 +49,102 @@ export const getDashboardSummary = async (req, res, next) => {
         .map((s) => s.scenarioId)
         .filter(Boolean);
 
-      // Đề xuất tình huống mới theo trình độ CEFR của người dùng mà chưa hoàn thành
-      featuredScenario = await Scenario.findOne({
-        _id: { $nin: completedScenarioIds },
-        cefrLevel: user.cefrLevel || 'A2',
-        isActive: true
+      // Đề xuất tình huống mới bám sát Hồ sơ Khảo sát (chủ đề yêu thích + mục tiêu + độ khó khởi đầu)
+      const personalizedPool = await recommendScenariosForProfile({
+        learningGoal: user.learningGoal || 'Daily Life',
+        favoriteTopics: user.onboardingProfile?.favoriteTopics || [],
+        startingDifficulty: user.cefrLevel || 'A2',
+        excludeIds: completedScenarioIds,
+        limit: 1
       });
+      featuredScenario = personalizedPool[0] || null;
 
-      // Nếu không có, tìm bất kỳ tình huống nào chưa hoàn thành
+      // Nếu đã hoàn thành tất cả tình huống, lấy tình huống phù hợp nhất để luyện lại
       if (!featuredScenario) {
-        featuredScenario = await Scenario.findOne({
-          _id: { $nin: completedScenarioIds },
-          isActive: true
+        const retryPool = await recommendScenariosForProfile({
+          learningGoal: user.learningGoal || 'Daily Life',
+          favoriteTopics: user.onboardingProfile?.favoriteTopics || [],
+          startingDifficulty: user.cefrLevel || 'A2',
+          limit: 1
         });
-      }
-
-      // Nếu đã hoàn thành tất cả tình huống, lấy tình huống có điểm hoặc thời gian lâu nhất để luyện lại
-      if (!featuredScenario) {
         featuredScenario =
-          (await Scenario.findOne({ cefrLevel: user.cefrLevel || 'A2', isActive: true })) ||
-          (await Scenario.findOne({ isActive: true }).sort({ createdAt: 1 }));
+          retryPool[0] || (await Scenario.findOne({ isActive: true }).sort({ createdAt: 1 }));
       }
 
       heroStatus = 'recommended';
       activeSession = null;
     }
 
-    // 3. Thống kê học tập tuần này (Thứ 2 -> Chủ Nhật theo giờ địa phương)
-    const now = new Date();
-    const currentDay = now.getDay(); // 0 (CN) -> 6 (T7)
-    const diffToMonday = currentDay === 0 ? -6 : 1 - currentDay;
+    // 3. Thống kê học tập theo tuần được chọn (mặc định tuần hiện tại, không vượt quá tuần hiện tại)
+    const weekBounds = getWeekRangeBounds(weekStart);
 
-    const startOfMonday = new Date(now);
-    startOfMonday.setDate(now.getDate() + diffToMonday);
-    startOfMonday.setHours(0, 0, 0, 0);
+    // Đồng bộ & tự làm sạch các phiên có dữ liệu liên quan trong tuần này vào SpeakingTimeLog
+    const existingLogsInWeek = await SpeakingTimeLog.find(
+      {
+        userId,
+        $or: [
+          { dateString: { $in: weekBounds.weekDateStrings } },
+          { date: { $gte: weekBounds.startOfMonday, $lte: weekBounds.endOfSunday } }
+        ]
+      },
+      'sessionId'
+    );
+    const logSessionIds = existingLogsInWeek.map((l) => l.sessionId).filter(Boolean);
 
-    const endOfSunday = new Date(startOfMonday);
-    endOfSunday.setDate(startOfMonday.getDate() + 6);
-    endOfSunday.setHours(23, 59, 59, 999);
-
-    // Đồng bộ các phiên hội thoại trong tuần vào SpeakingTimeLog (nếu chưa có log)
-    const weeklySessions = await ConversationSession.find({
+    const sessionsToSync = await ConversationSession.find({
       userId,
-      updatedAt: { $gte: startOfMonday, $lte: endOfSunday }
+      $or: [
+        { _id: { $in: logSessionIds } },
+        { updatedAt: { $gte: weekBounds.startOfMonday, $lte: weekBounds.endOfSunday } },
+        { startedAt: { $gte: weekBounds.startOfMonday, $lte: weekBounds.endOfSunday } }
+      ]
     }).populate('scenarioId');
 
-    for (const sess of weeklySessions) {
+    for (const sess of sessionsToSync) {
       await syncSpeakingTimeForSession(sess);
     }
 
     // LẤY THỜI GIAN LUYỆN NÓI TỪ SpeakingTimeLog
     // BẢO TOÀN VĨNH VIỄN: Khi người dùng xóa phiên hội thoại, thời gian luyện nói ở đây KHÔNG BAO GIỜ bị trừ đi!
-    const { dailyMinutes, weeklyActivity, totalWeeklyMinutes } = await getWeeklySpeakingStats(
+    const { weeklyActivity, totalWeeklyMinutes } = await getWeeklySpeakingStats(
       userId,
-      startOfMonday,
-      endOfSunday
+      weekBounds.startOfMonday,
+      weekBounds.endOfSunday
     );
 
-    // 4. Thống kê từ vựng, phiên học và Gamification từ DB
-    const [allUserVocabs, totalSessions, completedSessions, gamification] = await Promise.all([
-      Vocabulary.find({ userId }, 'masteryStatus'),
+    // 4. Thống kê từ vựng trong tuần đang xem, phiên học và Gamification từ DB
+    const [weeklyVocabs, totalSessions, completedSessions, gamification] = await Promise.all([
+      Vocabulary.find(
+        {
+          userId,
+          createdAt: { $gte: weekBounds.startOfMonday, $lte: weekBounds.endOfSunday }
+        },
+        'masteryStatus'
+      ),
       ConversationSession.countDocuments({ userId, isDeleted: { $ne: true } }),
       ConversationSession.countDocuments({ userId, status: 'completed', isDeleted: { $ne: true } }),
       getUserGamificationProfile(userId)
     ]);
 
-    const totalVocabularies = allUserVocabs.length;
-    const masteredVocabularies = allUserVocabs.filter((v) => v.masteryStatus === 'mastered').length;
+    const totalVocabularies = weeklyVocabs.length;
+    const masteredVocabularies = weeklyVocabs.filter((v) => v.masteryStatus === 'mastered').length;
     const reviewingVocabularies = totalVocabularies - masteredVocabularies;
 
-    // 5. Chủ đề đề xuất tiếp theo (lấy 3 chủ đề từ DB, loại trừ chủ đề đang ở Hero nếu có thể)
-    const excludeId = featuredScenario?._id;
-    const scenarioFilter = { isActive: true };
-    if (excludeId) {
-      scenarioFilter._id = { $ne: excludeId };
-    }
-
-    let recommendedScenarios = await Scenario.find(scenarioFilter)
-      .sort({ isCustom: 1, createdAt: 1 })
-      .limit(3);
+    // 5. Chủ đề đề xuất tiếp theo (cá nhân hóa theo Khảo sát Onboarding, loại trừ bài ở Hero)
+    const excludeIds = featuredScenario?._id ? [featuredScenario._id] : [];
+    let recommendedScenarios = await recommendScenariosForProfile({
+      learningGoal: user.learningGoal || 'Daily Life',
+      favoriteTopics: user.onboardingProfile?.favoriteTopics || [],
+      startingDifficulty: user.cefrLevel || 'A2',
+      excludeIds,
+      limit: 3
+    });
 
     if (recommendedScenarios.length < 3) {
-      recommendedScenarios = await Scenario.find({ isActive: true }).limit(3);
+      recommendedScenarios = await Scenario.find({
+        isActive: true,
+        $or: [{ status: 'published' }, { status: { $exists: false } }]
+      }).limit(3);
     }
 
     const completedObjectivesCount = activeSession
@@ -141,6 +162,8 @@ export const getDashboardSummary = async (req, res, next) => {
 
     const totalObjectivesCount = featuredScenario?.objectives?.length || 5;
 
+    const effectiveStreakDays = getEffectiveStreakDays(user);
+
     res.status(200).json({
       success: true,
       data: {
@@ -150,7 +173,8 @@ export const getDashboardSummary = async (req, res, next) => {
           email: user.email,
           cefrLevel: user.cefrLevel || 'A2',
           learningGoal: user.learningGoal || 'Daily Life',
-          streakDays: user.streakDays || 0,
+          onboardingProfile: user.onboardingProfile || null,
+          streakDays: effectiveStreakDays,
           xp: user.xp || 0
         },
         heroLesson: featuredScenario
@@ -170,9 +194,16 @@ export const getDashboardSummary = async (req, res, next) => {
           : null,
         stats: {
           weeklyMinutes: totalWeeklyMinutes,
-          weeklyTargetMinutes: 60,
+          dailyGoalMinutes: user.onboardingProfile?.dailyGoalMinutes || 15,
+          weeklyTargetMinutes: (user.onboardingProfile?.dailyGoalMinutes || 15) * 7,
           weeklyActivity,
-          streakDays: user.streakDays || 0,
+          weekRange: {
+            startDate: weekBounds.mondayDateString,
+            endDate: weekBounds.sundayDateString,
+            isCurrentWeek: weekBounds.isCurrentWeek,
+            todayDateString: weekBounds.todayDateString
+          },
+          streakDays: effectiveStreakDays,
           xp: user.xp || 0,
           totalVocabularies,
           weeklyTargetVocab: 40,

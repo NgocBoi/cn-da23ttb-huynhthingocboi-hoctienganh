@@ -1,12 +1,20 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Mail, Lock, Eye, EyeOff, LogIn, AlertCircle, Sparkles } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, LogIn, AlertCircle, MessageSquare } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+
+function getSafeRedirect(search) {
+  const raw = new URLSearchParams(search).get('redirect');
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return null;
+  return raw;
+}
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { login } = useAuth();
+  const safeRedirect = getSafeRedirect(location.search);
+  const isScenarioRedirect = Boolean(safeRedirect && safeRedirect.includes('startScenario='));
 
   const [formData, setFormData] = useState({
     email: '',
@@ -15,9 +23,11 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(
-    location.search.includes('expired=true')
-      ? 'Phiên đăng nhập của bạn đã hết hạn. Vui lòng đăng nhập lại.'
-      : ''
+    location.search.includes('locked=true')
+      ? 'Tài khoản của bạn đã bị khóa bởi quản trị viên. Dữ liệu học tập vẫn được bảo toàn; vui lòng liên hệ quản trị viên để được hỗ trợ mở khóa.'
+      : location.search.includes('expired=true')
+        ? 'Phiên đăng nhập của bạn đã hết hạn. Vui lòng đăng nhập lại.'
+        : ''
   );
 
   const handleChange = (e) => {
@@ -37,12 +47,15 @@ export default function LoginPage() {
     try {
       setLoading(true);
       const user = await login(formData.email, formData.password);
-      
-      // Điều hướng dựa trên trạng thái hoàn thành onboarding
+
+      // Điều hướng học viên dựa trên trạng thái hoàn thành onboarding và redirect nếu có
       if (!user.cefrLevel && !user.hasCompletedPlacement) {
-        navigate('/onboarding');
+        navigate(
+          safeRedirect ? `/onboarding?redirect=${encodeURIComponent(safeRedirect)}` : '/onboarding',
+          { replace: true }
+        );
       } else {
-        navigate('/dashboard');
+        navigate(safeRedirect || '/dashboard', { replace: true });
       }
     } catch (err) {
       setError(err.message || 'Đăng nhập không thành công. Vui lòng thử lại.');
@@ -55,25 +68,23 @@ export default function LoginPage() {
     <div className="min-h-screen flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-gray-50 via-white to-primary-50 dark:from-gray-900 dark:via-gray-900 dark:to-gray-800">
       <div className="max-w-md w-full">
         {/* Logo & Header */}
-        <div className="text-center mb-8">
-          <Link to="/" className="inline-flex items-center space-x-3 mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-primary-600 flex items-center justify-center text-white font-extrabold text-2xl shadow-lg shadow-primary-600/30">
-              L
-            </div>
+        <div className="text-center">
+          <Link to="/" className="inline-flex items-center mb-4">
             <span className="text-3xl font-black bg-gradient-to-r from-primary-600 to-emerald-500 bg-clip-text text-transparent">
-              LinE
+              Đăng nhập
             </span>
           </Link>
-          <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
-            Chào mừng bạn quay trở lại!
-          </h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            Đăng nhập để tiếp tục hành trình phản xạ tiếng Anh tự nhiên
-          </p>
         </div>
 
         {/* Card Form */}
         <div className="bg-white dark:bg-gray-800 rounded-3xl p-6 sm:p-8 shadow-xl border border-gray-100 dark:border-gray-700/80">
+          {isScenarioRedirect && (
+            <div className="mb-5 p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 flex items-start space-x-2.5 text-emerald-700 dark:text-emerald-300 text-xs sm:text-sm font-medium">
+              <MessageSquare className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <span>Đăng nhập để bắt đầu luyện hội thoại với tình huống bạn vừa chọn.</span>
+            </div>
+          )}
+
           {error && (
             <div className="mb-6 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 flex items-start space-x-3 text-rose-700 dark:text-rose-300 text-sm">
               <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
@@ -143,7 +154,6 @@ export default function LoginPage() {
                 <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               ) : (
                 <>
-                  <LogIn className="w-5 h-5" />
                   <span>Đăng nhập</span>
                 </>
               )}
@@ -154,7 +164,7 @@ export default function LoginPage() {
           <div className="mt-8 pt-6 border-t border-gray-100 dark:border-gray-700 text-center text-sm text-gray-500 dark:text-gray-400">
             Bạn chưa có tài khoản?{' '}
             <Link
-              to="/register"
+              to={safeRedirect ? `/register?redirect=${encodeURIComponent(safeRedirect)}` : '/register'}
               className="font-bold text-primary-600 dark:text-primary-400 hover:underline inline-flex items-center"
             >
               Tạo tài khoản mới

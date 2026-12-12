@@ -35,6 +35,8 @@ export const registerUser = async ({ fullName, email, password }) => {
     hasCompletedPlacement: false,
     xp: 0,
     streakDays: 0,
+    role: 'user',
+    isActive: true,
     preferences: {
       theme: 'light',
       language: 'vi'
@@ -62,6 +64,61 @@ export const loginUser = async ({ email, password }) => {
   const isMatch = await user.comparePassword(password);
   if (!isMatch) {
     throw new AppError('Email hoặc mật khẩu không chính xác', 401, 'INVALID_CREDENTIALS');
+  }
+
+  if (user.isActive === false) {
+    const reasonSuffix = user.lockReason ? ` Lý do: ${user.lockReason}` : '';
+    throw new AppError(
+      `Tài khoản của bạn đã bị khóa.${reasonSuffix}`,
+      403,
+      'ACCOUNT_LOCKED'
+    );
+  }
+
+  if (user.role === 'admin') {
+    throw new AppError(
+      'Tài khoản quản trị vui lòng đăng nhập tại cổng quản trị (/admin/login).',
+      403,
+      'ADMIN_USE_ADMIN_PORTAL'
+    );
+  }
+
+  const token = generateToken(user._id);
+
+  return {
+    token,
+    user: user.toPublicJSON()
+  };
+};
+
+export const loginAdmin = async ({ email, password }) => {
+  const normalizedEmail = email.toLowerCase().trim();
+
+  const user = await User.findOne({ email: normalizedEmail });
+  if (!user) {
+    throw new AppError('Email hoặc mật khẩu không chính xác', 401, 'INVALID_CREDENTIALS');
+  }
+
+  const isMatch = await user.comparePassword(password);
+  if (!isMatch) {
+    throw new AppError('Email hoặc mật khẩu không chính xác', 401, 'INVALID_CREDENTIALS');
+  }
+
+  if (user.role !== 'admin') {
+    throw new AppError(
+      'Tài khoản này không có quyền truy cập cổng quản trị.',
+      403,
+      'ADMIN_REQUIRED'
+    );
+  }
+
+  if (user.isActive === false) {
+    const reasonSuffix = user.lockReason ? ` Lý do: ${user.lockReason}` : '';
+    throw new AppError(
+      `Tài khoản quản trị của bạn đã bị khóa.${reasonSuffix}`,
+      403,
+      'ACCOUNT_LOCKED'
+    );
   }
 
   const token = generateToken(user._id);

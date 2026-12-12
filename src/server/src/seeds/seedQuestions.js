@@ -150,9 +150,13 @@ export const questionsData = [
 export async function seedQuestions() {
   try {
     await connectDB();
-    await PlacementQuestion.deleteMany({});
-    const inserted = await PlacementQuestion.insertMany(questionsData);
-    console.log(`[Seed] Đã nạp thành công ${inserted.length} câu hỏi Placement Test vào MongoDB.`);
+    const existingCount = await PlacementQuestion.countDocuments({});
+    if (existingCount === 0) {
+      const inserted = await PlacementQuestion.insertMany(questionsData);
+      console.log(`[Seed] Đã nạp thành công ${inserted.length} câu hỏi Placement Test vào MongoDB.`);
+    } else {
+      console.log(`[Seed] Giữ nguyên ${existingCount} câu hỏi Placement Test hiện có trong MongoDB.`);
+    }
   } catch (err) {
     console.error('[Seed] Lỗi nạp câu hỏi:', err.message);
   } finally {

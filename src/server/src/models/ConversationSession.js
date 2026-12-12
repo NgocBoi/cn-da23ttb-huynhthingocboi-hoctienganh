@@ -12,6 +12,10 @@ const speechMetadataSchema = new mongoose.Schema(
       type: Number,
       min: 0,
       default: null
+    },
+    pronunciationAssessment: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null
     }
   },
   { _id: false }
@@ -41,6 +45,14 @@ const messageSchema = new mongoose.Schema(
       type: String,
       enum: ['voice', 'text', 'system'],
       default: 'text'
+    },
+    audioUrl: {
+      type: String,
+      default: null
+    },
+    audioDuration: {
+      type: Number,
+      default: 0
     },
     speechMetadata: {
       type: speechMetadataSchema,
@@ -119,6 +131,14 @@ const feedbackSchema = new mongoose.Schema(
       type: [usefulSentenceSchema],
       default: []
     },
+    hasPronunciationAnalysis: {
+      type: Boolean,
+      default: false
+    },
+    pronunciationSummary: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null
+    },
     generatedAt: {
       type: Date,
       default: null
@@ -140,6 +160,14 @@ const conversationSessionSchema = new mongoose.Schema(
       ref: 'Scenario',
       required: [true, 'Phiên luyện tập phải thuộc về một tình huống giao tiếp'],
       index: true
+    },
+    scenarioVersion: {
+      type: Number,
+      default: 1
+    },
+    scenarioSnapshot: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null
     },
     cefrLevel: {
       type: String,
@@ -165,6 +193,58 @@ const conversationSessionSchema = new mongoose.Schema(
       type: [Number],
       default: []
     },
+    currentPhase: {
+      type: String,
+      enum: ['vocab', 'patterns', 'preparation', 'warmup', 'guided', 'surprise', 'report', 'completed'],
+      default: 'vocab'
+    },
+    stageResults: {
+      type: new mongoose.Schema(
+        {
+          preparation: {
+            learnedVocabWords: { type: [String], default: [] },
+            viewedVocabWords: { type: [String], default: [] },
+            currentVocabIndex: { type: Number, default: 0 },
+            learnedPatterns: { type: [String], default: [] },
+            currentPatternIndex: { type: Number, default: 0 },
+            completedAt: { type: Date, default: null }
+          },
+          vocabProgress: {
+            viewedVocabWords: { type: [String], default: [] },
+            currentVocabIndex: { type: Number, default: 0 },
+            completedAt: { type: Date, default: null }
+          },
+          patternProgress: {
+            learnedPatterns: { type: [String], default: [] },
+            currentPatternIndex: { type: Number, default: 0 },
+            completedAt: { type: Date, default: null }
+          },
+          warmup: {
+            totalAttempts: { type: Number, default: 0 },
+            repeatPassedCount: { type: Number, default: 0 },
+            memoryPassedCount: { type: Number, default: 0 },
+            items: { type: Array, default: [] },
+            completedAt: { type: Date, default: null }
+          },
+          guidedConversation: {
+            turnsCount: { type: Number, default: 0 },
+            maxHintTierUsed: { type: Number, default: 0 },
+            transferRetriesCompleted: { type: Number, default: 0 },
+            weakWords: { type: [String], default: [] }
+          },
+          surpriseChallenge: {
+            challengeType: { type: String, default: 'choice_change' },
+            aiPrompt: { type: String, default: '' },
+            userResponse: { type: String, default: '' },
+            passed: { type: Boolean, default: false },
+            feedbackNote: { type: String, default: '' },
+            completedAt: { type: Date, default: null }
+          }
+        },
+        { _id: false, strict: false }
+      ),
+      default: () => ({})
+    },
     xpEarned: {
       type: Number,
       default: 0,
@@ -182,6 +262,15 @@ const conversationSessionSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: 0
+    },
+    recordedBatchIds: {
+      type: [String],
+      default: []
+    },
+    dailyActiveSeconds: {
+      type: Map,
+      of: Number,
+      default: {}
     },
     isDeleted: {
       type: Boolean,

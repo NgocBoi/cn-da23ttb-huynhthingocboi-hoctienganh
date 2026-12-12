@@ -2,7 +2,9 @@
   "nav": {
     "dashboard": "Tổng quan",
     "scenarios": "Chủ đề",
-    "vocabulary": "Từ vựng & Flashcard",
+    "vocabulary": "Từ vựng",
+    "pronunciation": "Phát âm",
+    "games": "Trò chơi",
     "leaderboard": "Bảng xếp hạng"
   },
   "header": {
