@@ -12,6 +12,7 @@ router.post('/start', sessionController.startSession);
 router.post('/start-vocab-speaking', sessionController.startVocabSpeakingSession);
 router.get('/', sessionController.getUserSessions);
 router.get('/:id', sessionController.getSessionById);
+router.get('/:id/vocabularies', sessionController.getSessionVocabularies);
 router.post('/:id/messages', uploadAudio.single('audio'), sessionController.sendMessage);
 router.post('/:id/active-time', sessionController.recordActiveTime);
 router.patch('/:id/journey', sessionController.updateJourneyStage);

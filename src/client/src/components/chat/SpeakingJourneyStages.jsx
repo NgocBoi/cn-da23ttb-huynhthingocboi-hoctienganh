@@ -171,6 +171,7 @@ export function VocabularyStageView({
   tts,
   stt,
   savedVocabs = new Set(),
+  vocabStatusMap = {},
   initialVocabIndex = 0,
   initialViewedWords = [],
   onSaveVocab,
@@ -286,7 +287,13 @@ export function VocabularyStageView({
 
   if (!currentCard) return null;
 
-  const isSaved = savedVocabs.has(currentCard.word);
+  const currentWordLower = String(currentCard.word || '').trim().toLowerCase();
+  const currentVocabEntry = vocabStatusMap?.[currentWordLower] || null;
+  const currentMasteryStatus = currentVocabEntry?.masteryStatus || null;
+  const isSaved =
+    Boolean(currentVocabEntry) ||
+    savedVocabs.has(currentCard.word) ||
+    savedVocabs.has(currentWordLower);
   const isPracticed = practicedWords.has(currentCard.word);
 
   return (
@@ -319,11 +326,23 @@ export function VocabularyStageView({
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
 
-          {/* Badge Loại từ + Nút Lưu từ */}
+          {/* Badge Loại từ + Trạng thái Sổ từ/SRS + Nút Lưu từ */}
           <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
-            <span className="px-2.5 py-0.5 rounded-full bg-white/90 dark:bg-gray-900/90 backdrop-blur-sm text-[11px] font-bold text-gray-800 dark:text-gray-100 shadow-xs">
-              {currentCard.partOfSpeech}
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="px-2.5 py-0.5 rounded-full bg-white/90 dark:bg-gray-900/90 backdrop-blur-sm text-[11px] font-bold text-gray-800 dark:text-gray-100 shadow-xs">
+                {currentCard.partOfSpeech}
+              </span>
+              {currentMasteryStatus === 'mastered' && (
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-600/95 text-white text-[11px] font-bold shadow-xs">
+                  ✓ {text('Đã thuộc', 'Mastered')}
+                </span>
+              )}
+              {currentMasteryStatus === 'learning' && (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/95 text-white text-[11px] font-bold shadow-xs">
+                  {text('Đang ôn', 'Learning')}
+                </span>
+              )}
+            </div>
 
             {onSaveVocab && (
               <button

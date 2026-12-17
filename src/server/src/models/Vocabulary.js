@@ -1,5 +1,35 @@
 import mongoose from 'mongoose';
 
+const vocabContextSchema = new mongoose.Schema(
+  {
+    scenarioId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Scenario',
+      default: null
+    },
+    scenarioTitle: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    sessionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ConversationSession',
+      default: null
+    },
+    sentence: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    savedAt: {
+      type: Date,
+      default: Date.now
+    }
+  },
+  { _id: false }
+);
+
 const vocabularySchema = new mongoose.Schema(
   {
     userId: {
@@ -82,6 +112,28 @@ const vocabularySchema = new mongoose.Schema(
       trim: true,
       default: ''
     },
+    masterVocabId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'MasterVocabulary',
+      default: null
+    },
+    topics: {
+      type: [String],
+      default: []
+    },
+    contexts: {
+      type: [vocabContextSchema],
+      default: []
+    },
+    spokenCount: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    lastSpokenAt: {
+      type: Date,
+      default: null
+    },
     masteryStatus: {
       type: String,
       enum: ['new', 'learning', 'mastered'],
@@ -116,6 +168,7 @@ vocabularySchema.index({ userId: 1, nextReviewAt: 1, masteryStatus: 1 });
 vocabularySchema.index({ userId: 1, word: 1 }, { unique: true });
 vocabularySchema.index({ userId: 1, scenarioIds: 1 });
 vocabularySchema.index({ userId: 1, collectionName: 1 });
+vocabularySchema.index({ userId: 1, topics: 1 });
 
 export const Vocabulary = mongoose.model('Vocabulary', vocabularySchema);
 export default Vocabulary;

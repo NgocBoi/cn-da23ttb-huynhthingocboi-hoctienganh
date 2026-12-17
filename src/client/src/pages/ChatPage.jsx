@@ -34,6 +34,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import {
   startSessionApi,
   getSessionByIdApi,
+  getSessionDetectedVocabApi,
   sendMessageApi,
   getSessionHintApi,
   completeSessionApi,
@@ -42,7 +43,11 @@ import {
   flushPendingTimeBatchesApi,
   getVietnamTodayDateString
 } from '../services/sessionService';
-import { createVocabularyApi } from '../services/vocabularyService';
+import {
+  getVocabulariesApi,
+  createVocabularyApi,
+  bulkCreateVocabulariesApi
+} from '../services/vocabularyService';
 import { DEFAULT_SCENARIOS } from '../utils/defaultScenarios';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
@@ -388,9 +393,22 @@ export default function ChatPage() {
     });
   }, []);
 
-  // Trạng thái đã lưu câu / lưu từ
+  // Trạng thái đã lưu câu / lưu từ & bản đồ Sổ từ cá nhân
   const [savedSentences, setSavedSentences] = useState(new Set());
   const [savedVocabs, setSavedVocabs] = useState(new Set());
+  const [userVocabMap, setUserVocabMap] = useState({});
+  const [detectedVocabData, setDetectedVocabData] = useState(null);
+  const [savingAllDetected, setSavingAllDetected] = useState(false);
+
+  const isWordSaved = useCallback(
+    (word) => {
+      const clean = String(word || '').trim();
+      if (!clean) return false;
+      const lower = clean.toLowerCase();
+      return savedVocabs.has(clean) || savedVocabs.has(lower) || Boolean(userVocabMap[lower]);
+    },
+    [savedVocabs, userVocabMap]
+  );
 
   // Menu popup: Thao tác nhanh & Gợi ý câu (Task 3.3)
   const [showQuickMenu, setShowQuickMenu] = useState(false);
@@ -622,6 +640,33 @@ export default function ChatPage() {
     };
   }, [stt.isListening, stt.isPaused]);
 
+  // Tải trạng thái từ vựng đã lưu trong Sổ từ cá nhân để hiển thị trước & sau hội thoại
+  useEffect(() => {
+    if (!user?._id) return undefined;
+    let active = true;
+    getVocabulariesApi()
+      .then((res) => {
+        if (!active) return;
+        const list = res?.data?.vocabularies || [];
+        const nextMap = {};
+        const nextSet = new Set();
+        list.forEach((v) => {
+          const w = String(v.word || '').trim();
+          if (!w) return;
+          const lower = w.toLowerCase();
+          nextMap[lower] = v;
+          nextSet.add(w);
+          nextSet.add(lower);
+        });
+        setUserVocabMap(nextMap);
+        setSavedVocabs((prev) => new Set([...prev, ...nextSet]));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?._id]);
+
   // Tải chi tiết phiên hội thoại và khôi phục trạng thái đang học dở nếu có
   useEffect(() => {
     let isMounted = true;
@@ -657,11 +702,19 @@ export default function ChatPage() {
 
           if (sessionData.status === 'completed') {
             setFeedbackReport(sessionData.feedback || null);
+            setDetectedVocabData(sessionData.feedback?.detectedVocabularies || null);
             setXpEarned(sessionData.xpEarned || 0);
             setJourneyStage('guided');
             setIsReviewMode(true);
             setEvalModalTab('overview');
             setShowEvaluationModal(true);
+            getSessionDetectedVocabApi(sessionData._id || sessionId)
+              .then((detRes) => {
+                if (isMounted && detRes?.data) {
+                  setDetectedVocabData(detRes.data);
+                }
+              })
+              .catch(() => {});
           } else {
             const restoredPhase = normalizePhase(
               localProgress?.currentPhase || sessionData.currentPhase || 'vocab'
@@ -1025,30 +1078,103 @@ export default function ChatPage() {
     });
   };
 
-  // Lưu từ vựng vào sổ từ (kết nối cơ sở dữ liệu MongoDB + thưởng XP)
+  // Lưu từ vựng vào sổ từ (kết nối cơ sở dữ liệu MongoDB + thưởng XP + gắn đa ngữ cảnh)
   const handleSaveVocab = async (vocab) => {
     if (!vocab) return;
     const wordStr = typeof vocab === 'string' ? vocab : vocab.word;
     if (!wordStr) return;
+    const lowerKey = wordStr.trim().toLowerCase();
+    const isMongoSessionId = session?._id && /^[0-9a-fA-F]{24}$/.test(String(session._id));
 
-    setSavedVocabs((prev) => new Set([...prev, wordStr]));
+    setSavedVocabs((prev) => new Set([...prev, wordStr, lowerKey]));
+    setUserVocabMap((prev) => ({
+      ...prev,
+      [lowerKey]: prev[lowerKey] || { word: wordStr, masteryStatus: 'new' }
+    }));
 
     try {
       const res = await createVocabularyApi({
         word: wordStr,
         phonetic: vocab.phonetic || '',
         partOfSpeech: vocab.partOfSpeech || '',
-        meaning: vocab.meaning || 'Từ vựng trong đoạn hội thoại',
-        exampleSentence: vocab.exampleSentence || vocab.example || '',
+        meaning: vocab.meaning || vocab.meaningVi || 'Từ vựng trong đoạn hội thoại',
+        exampleSentence: vocab.exampleSentence || vocab.contextSentence || vocab.example || '',
         exampleTranslation: vocab.exampleTranslation || '',
         sourceType: 'scenario',
-        scenarioId: session?.scenarioId?._id || session?.scenarioId || scenario?._id || null
+        scenarioId: session?.scenarioId?._id || session?.scenarioId || scenario?._id || null,
+        scenarioTitle: scenario?.titleVi || scenario?.title || '',
+        sessionId: isMongoSessionId ? session._id : null,
+        topics: scenario?.category ? [scenario.category] : [],
+        cefrLevel: vocab.cefr || scenario?.cefrLevel || ''
       });
+      if (res?.data) {
+        setUserVocabMap((prev) => ({ ...prev, [lowerKey]: res.data }));
+      }
       if (res?.xpAdded > 0 && updateUser && user) {
         updateUser({ xp: (user.xp || 0) + res.xpAdded });
       }
     } catch (err) {
       console.warn('Không thể lưu từ vựng vào cơ sở dữ liệu:', err.message);
+    }
+  };
+
+  // Lưu hàng loạt toàn bộ từ vựng mới xuất hiện trong hội thoại AI
+  const handleSaveAllDetectedVocabs = async () => {
+    const items = (detectedVocabData?.encounteredFromAi || []).filter(
+      (voc) => !isWordSaved(voc.word)
+    );
+    if (savingAllDetected || items.length === 0) return;
+
+    setSavingAllDetected(true);
+    const isMongoSessionId = session?._id && /^[0-9a-fA-F]{24}$/.test(String(session._id));
+    try {
+      const res = await bulkCreateVocabulariesApi({
+        items: items.map((voc) => ({
+          word: voc.word,
+          phonetic: voc.phonetic || '',
+          partOfSpeech: voc.partOfSpeech || '',
+          meaning: voc.meaningVi || voc.definition || 'Từ vựng trong đoạn hội thoại',
+          description: voc.definition || '',
+          exampleSentence: voc.contextSentence || voc.exampleSentence || '',
+          exampleTranslation: voc.exampleTranslation || '',
+          audioUrl: voc.audioUrl || '',
+          cefrLevel: voc.cefr || ''
+        })),
+        scenarioId: session?.scenarioId?._id || session?.scenarioId || scenario?._id || null,
+        scenarioTitle: scenario?.titleVi || scenario?.title || '',
+        sessionId: isMongoSessionId ? session._id : null,
+        topics: scenario?.category ? [scenario.category] : [],
+        sourceType: 'scenario'
+      });
+
+      const savedDocs = res?.data?.vocabularies || [];
+      setUserVocabMap((prev) => {
+        const next = { ...prev };
+        savedDocs.forEach((d) => {
+          const wl = String(d.word || '').trim().toLowerCase();
+          if (wl) next[wl] = d;
+        });
+        items.forEach((it) => {
+          const wl = String(it.word || '').trim().toLowerCase();
+          if (wl && !next[wl]) next[wl] = { word: it.word, masteryStatus: 'new' };
+        });
+        return next;
+      });
+      setSavedVocabs((prev) => {
+        const next = new Set(prev);
+        items.forEach((it) => {
+          next.add(it.word);
+          next.add(it.word.toLowerCase());
+        });
+        return next;
+      });
+      if (res?.xpAdded > 0 && updateUser && user) {
+        updateUser({ xp: (user.xp || 0) + res.xpAdded });
+      }
+    } catch (err) {
+      console.warn('Không thể lưu hàng loạt từ hội thoại:', err.message);
+    } finally {
+      setSavingAllDetected(false);
     }
   };
 
@@ -1323,6 +1449,9 @@ export default function ChatPage() {
       }
       if (fb) {
         setFeedbackReport(fb);
+        if (fb.detectedVocabularies) {
+          setDetectedVocabData(fb.detectedVocabularies);
+        }
       }
       setXpEarned(earned);
 
@@ -1512,6 +1641,7 @@ export default function ChatPage() {
           tts={tts}
           stt={stt}
           savedVocabs={savedVocabs}
+          vocabStatusMap={userVocabMap}
           initialVocabIndex={currentVocabIndex}
           initialViewedWords={viewedVocabWords}
           onSaveVocab={handleSaveVocab}
@@ -1681,12 +1811,12 @@ export default function ChatPage() {
                       type="button"
                       onClick={() => handleSaveVocab(msg.vocabulary)}
                       className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center space-x-1.5 shrink-0 ${
-                        savedVocabs.has(msg.vocabulary.word)
+                        isWordSaved(msg.vocabulary.word)
                           ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
                           : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-emerald-500 hover:text-emerald-600'
                       }`}
                     >
-                      {savedVocabs.has(msg.vocabulary.word) ? (
+                      {isWordSaved(msg.vocabulary.word) ? (
                         <>
                           <Check className="w-3.5 h-3.5" />
                           <span>{isEnMode ? 'Saved' : 'Đã lưu'}</span>
@@ -2712,7 +2842,7 @@ export default function ChatPage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {evaluationData.unusedVocabularies.map((voc, idx) => {
                           const wordKey = voc.word || voc.wordOrPhrase;
-                          const isSaved = savedVocabs.has(wordKey);
+                          const isSaved = isWordSaved(wordKey);
                           return (
                             <div
                               key={idx}
@@ -2795,7 +2925,7 @@ export default function ChatPage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {evaluationData.suggestedVocabularies.map((voc, idx) => {
                           const wordKey = voc.word;
-                          const isSaved = savedVocabs.has(wordKey);
+                          const isSaved = isWordSaved(wordKey);
                           return (
                             <div
                               key={idx}
@@ -2842,6 +2972,161 @@ export default function ChatPage() {
                                       phonetic: voc.phonetic,
                                       meaning: voc.meaning,
                                       exampleSentence: voc.exampleSentence
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-lg border text-[11px] font-bold transition flex items-center gap-1 cursor-pointer ${
+                                    isSaved
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
+                                      : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-emerald-500 hover:text-emerald-600'
+                                  }`}
+                                >
+                                  {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                                  <span>{isSaved ? (isEnMode ? 'Saved' : 'Đã lưu') : (isEnMode ? 'Save' : 'Lưu')}</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Từ vựng người học đã chủ động vận dụng & đồng bộ SRS */}
+                  {detectedVocabData?.usedByLearner?.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-700/70">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="font-extrabold text-emerald-700 dark:text-emerald-400 text-xs">
+                          {isEnMode
+                            ? `Words you actively used (${detectedVocabData.usedByLearner.length})`
+                            : `Từ vựng bạn đã vận dụng (${detectedVocabData.usedByLearner.length})`}
+                        </h4>
+                        {detectedVocabData.syncedSpokenWordsCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                            ✓ {isEnMode
+                              ? `Synced ${detectedVocabData.syncedSpokenWordsCount} to SRS`
+                              : `Đã cập nhật ${detectedVocabData.syncedSpokenWordsCount} từ vào Sổ từ & SRS`}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {detectedVocabData.usedByLearner.map((voc, idx) => {
+                          const savedFlag = isWordSaved(voc.word);
+                          return (
+                            <span
+                              key={`used_${voc.word}_${idx}`}
+                              title={voc.contextSentence || ''}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold ${
+                                savedFlag
+                                  ? 'bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                                  : 'bg-gray-50 dark:bg-gray-900/60 border-gray-200 dark:border-gray-700 text-gray-800 dark:text-gray-200'
+                              }`}
+                            >
+                              <span>{voc.word}</span>
+                              {voc.meaningVi && (
+                                <span className="font-normal text-gray-500 dark:text-gray-400">
+                                  · {voc.meaningVi}
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Từ vựng hữu ích xuất hiện trong hội thoại AI (Bước 5 & 6: lưu kèm câu ngữ cảnh) */}
+                  {detectedVocabData?.encounteredFromAi?.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-700/70">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="font-extrabold text-gray-900 dark:text-white text-xs">
+                          {isEnMode
+                            ? `Vocabulary spotted in AI conversation (${detectedVocabData.encounteredFromAi.length})`
+                            : `Từ vựng nổi bật trong hội thoại AI (${detectedVocabData.encounteredFromAi.length})`}
+                        </h4>
+                        {detectedVocabData.encounteredFromAi.some((v) => !isWordSaved(v.word)) && (
+                          <button
+                            type="button"
+                            disabled={savingAllDetected}
+                            onClick={handleSaveAllDetectedVocabs}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer transition flex items-center gap-1"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>
+                              {savingAllDetected
+                                ? isEnMode
+                                  ? 'Saving...'
+                                  : 'Đang lưu...'
+                                : isEnMode
+                                ? 'Save all new words'
+                                : 'Lưu tất cả từ mới'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-2">
+                        {detectedVocabData.encounteredFromAi.map((voc, idx) => {
+                          const isSaved = isWordSaved(voc.word);
+                          return (
+                            <div
+                              key={`ai_det_${voc.word}_${idx}`}
+                              className="p-2.5 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 flex items-start justify-between gap-2.5"
+                            >
+                              <div className="min-w-0 space-y-0.5 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <strong className="font-bold text-gray-900 dark:text-white">
+                                    {voc.word}
+                                  </strong>
+                                  {voc.phonetic && (
+                                    <span className="text-[11px] font-mono text-gray-400">
+                                      {voc.phonetic}
+                                    </span>
+                                  )}
+                                  {voc.cefr && (
+                                    <span className="px-1.5 py-0.5 rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[10px] font-extrabold text-gray-600 dark:text-gray-300">
+                                      {voc.cefr}
+                                    </span>
+                                  )}
+                                </div>
+                                {(voc.meaningVi || voc.definition) && (
+                                  <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                    {voc.meaningVi || voc.definition}
+                                  </p>
+                                )}
+                                {voc.contextSentence && (
+                                  <p className="text-[11px] text-gray-500 dark:text-gray-400 italic line-clamp-2">
+                                    &ldquo;{voc.contextSentence}&rdquo;
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    tts.speak({
+                                      id: `eval_det_${idx}`,
+                                      text: voc.word,
+                                      speakRate: tts.rate
+                                    })
+                                  }
+                                  className="p-1 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 hover:text-emerald-600 cursor-pointer"
+                                  title={isEnMode ? 'Listen' : 'Nghe'}
+                                >
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSaveVocab({
+                                      word: voc.word,
+                                      phonetic: voc.phonetic,
+                                      partOfSpeech: voc.partOfSpeech,
+                                      meaning: voc.meaningVi || voc.definition,
+                                      exampleSentence: voc.contextSentence || voc.exampleSentence,
+                                      exampleTranslation: voc.exampleTranslation,
+                                      cefr: voc.cefr
                                     })
                                   }
                                   className={`px-2 py-1 rounded-lg border text-[11px] font-bold transition flex items-center gap-1 cursor-pointer ${

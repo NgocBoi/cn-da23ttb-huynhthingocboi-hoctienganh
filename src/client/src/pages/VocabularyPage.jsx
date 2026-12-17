@@ -5,11 +5,13 @@ import {
   Plus,
   Play,
   ArrowRight,
+  ArrowLeft,
   X,
   Trash2,
   Pencil,
   Sparkles,
-  Loader2
+  Loader2,
+  Layers
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -21,12 +23,14 @@ import {
   updateVocabCategoryApi,
   deleteVocabCategoryApi,
   getPresetVocabSetsApi,
+  getVocabTopicsApi,
   lookupDictionaryWordApi
 } from '../services/vocabularyService';
 import VocabularyReviewSetupModal from '../components/vocabulary/VocabularyReviewSetupModal';
 
 const PRESET_FILTERS = [
-  { id: 'all', labelVi: 'Tất cả', labelEn: 'All' },
+  { id: 'topics', labelVi: 'Theo chủ đề', labelEn: 'By Topic' },
+  { id: 'all', labelVi: 'Tất cả bộ chuẩn', labelEn: 'All Standard Lists' },
   { id: 'oxford3000', labelVi: 'Oxford 3000', labelEn: 'Oxford 3000' },
   { id: 'oxford5000', labelVi: 'Oxford 5000', labelEn: 'Oxford 5000' },
   { id: 'ngsl', labelVi: 'NGSL', labelEn: 'NGSL' }
@@ -53,13 +57,15 @@ export default function VocabularyPage() {
   const [collections, setCollections] = useState([]);
   const [customCategories, setCustomCategories] = useState([]);
   const [presetSets, setPresetSets] = useState([]);
+  const [topicsList, setTopicsList] = useState([]);
+  const [selectedTopicCategory, setSelectedTopicCategory] = useState(null);
   const [stats, setStats] = useState({ total: 0, new: 0, learning: 0, mastered: 0, dueToday: 0 });
   const [loading, setLoading] = useState(true);
 
-  // Tìm kiếm dùng chung trên header & lọc preset
+  // Tìm kiếm dùng chung trên header & lọc thư viện
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [presetSourceFilter, setPresetSourceFilter] = useState('all');
+  const [presetSourceFilter, setPresetSourceFilter] = useState('topics');
 
   // Modal thiết lập ôn tập từ vựng
   const [reviewModalState, setReviewModalState] = useState({
@@ -105,10 +111,11 @@ export default function VocabularyPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [vocabRes, categoriesRes, presetsRes] = await Promise.all([
+      const [vocabRes, categoriesRes, presetsRes, topicsRes] = await Promise.all([
         getVocabulariesApi().catch(() => null),
         getVocabCategoriesApi().catch(() => null),
-        getPresetVocabSetsApi().catch(() => null)
+        getPresetVocabSetsApi().catch(() => null),
+        getVocabTopicsApi().catch(() => null)
       ]);
 
       const fetchedVocabs = vocabRes?.data?.vocabularies || [];
@@ -116,6 +123,7 @@ export default function VocabularyPage() {
       const fetchedCategories =
         categoriesRes?.data || vocabRes?.data?.customCategories || [];
       const fetchedPresets = presetsRes?.data || [];
+      const fetchedTopics = topicsRes?.data?.topics || [];
 
       if (vocabRes?.data) {
         setVocabularies(fetchedVocabs);
@@ -126,6 +134,7 @@ export default function VocabularyPage() {
       }
       setCustomCategories(fetchedCategories);
       setPresetSets(fetchedPresets);
+      setTopicsList(fetchedTopics);
     } finally {
       setLoading(false);
     }
@@ -134,6 +143,47 @@ export default function VocabularyPage() {
   useEffect(() => {
     loadData();
   }, [user?._id]);
+
+  // Chủ đề & Bài học (từ MasterVocabulary: Oxford 3000/5000 + NGSL + 32 Scenarios)
+  const filteredTopics = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return topicsList;
+    return topicsList.filter((t) => {
+      const name = isEnMode ? t.labelEn : t.labelVi;
+      const desc = isEnMode ? t.descriptionEn : t.descriptionVi;
+      if (
+        name?.toLowerCase().includes(q) ||
+        desc?.toLowerCase().includes(q) ||
+        t.previewWords?.some((w) => w.toLowerCase().includes(q))
+      ) {
+        return true;
+      }
+      return t.scenarios?.some(
+        (sc) =>
+          sc.title?.toLowerCase().includes(q) ||
+          sc.titleVi?.toLowerCase().includes(q) ||
+          sc.previewWords?.some((w) => w.toLowerCase().includes(q))
+      );
+    });
+  }, [topicsList, searchQuery, isEnMode]);
+
+  const activeTopic = useMemo(
+    () => topicsList.find((t) => t.category === selectedTopicCategory) || null,
+    [topicsList, selectedTopicCategory]
+  );
+
+  const filteredActiveTopicScenarios = useMemo(() => {
+    if (!activeTopic) return [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return activeTopic.scenarios || [];
+    return (activeTopic.scenarios || []).filter(
+      (sc) =>
+        sc.title?.toLowerCase().includes(q) ||
+        sc.titleVi?.toLowerCase().includes(q) ||
+        sc.cefrLevel?.toLowerCase().includes(q) ||
+        sc.previewWords?.some((w) => w.toLowerCase().includes(q))
+    );
+  }, [activeTopic, searchQuery]);
 
   // 1. Nguồn 1: Bộ từ có sẵn (Oxford 3000, Oxford 5000, NGSL)
   const filteredPresetSets = useMemo(() => {
@@ -450,7 +500,7 @@ export default function VocabularyPage() {
                 : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200'
             }`}
           >
-            <span>{text('Bộ từ có sẵn', 'Word Lists')}</span>
+            <span>{text('Thư viện từ vựng', 'Vocabulary Library')}</span>
             {presetSets.length > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 text-[11px] font-bold">
                 {presetSets.length}
@@ -497,11 +547,11 @@ export default function VocabularyPage() {
       </div>
 
       {/* =====================================================================
-          TAB 1: BỘ TỪ CÓ SẴN (OXFORD 3000/5000, NGSL)
+          TAB 1: THƯ VIỆN TỪ VỰNG (THEO CHỦ ĐỀ · OXFORD 3000/5000 · NGSL)
          ===================================================================== */}
       {activeTab === 'presets' && (
         <div className="space-y-5">
-          {/* Bộ lọc nguồn bộ từ chuẩn: Tất cả | Oxford 3000 | Oxford 5000 | NGSL */}
+          {/* Bộ lọc nguồn: Theo chủ đề | Tất cả bộ chuẩn | Oxford 3000 | Oxford 5000 | NGSL */}
           <div className="flex flex-wrap items-center gap-2">
             {PRESET_FILTERS.map((f) => {
               const active = presetSourceFilter === f.id;
@@ -509,7 +559,10 @@ export default function VocabularyPage() {
                 <button
                   key={f.id}
                   type="button"
-                  onClick={() => setPresetSourceFilter(f.id)}
+                  onClick={() => {
+                    setPresetSourceFilter(f.id);
+                    if (f.id !== 'topics') setSelectedTopicCategory(null);
+                  }}
                   className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
                     active
                       ? 'bg-emerald-600 border-emerald-600 text-white shadow-2xs'
@@ -522,7 +575,6 @@ export default function VocabularyPage() {
             })}
           </div>
 
-          {/* Danh sách bộ từ Oxford 3000 / 5000 / NGSL */}
           {loading ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {[1, 2, 3, 4, 5, 6].map((n) => (
@@ -532,6 +584,185 @@ export default function VocabularyPage() {
                 />
               ))}
             </div>
+          ) : presetSourceFilter === 'topics' ? (
+            activeTopic ? (
+              /* Danh sách Bài học (Tình huống) bên trong Chủ đề đang chọn */
+              <div className="space-y-4 animate-fadeIn">
+                <div className="rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTopicCategory(null)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>{text('Tất cả 7 chủ đề', 'All 7 Topics')}</span>
+                    </button>
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <span className="text-xl">{activeTopic.icon}</span>
+                      <h2 className="text-lg sm:text-xl font-black text-gray-900 dark:text-white">
+                        {isEnMode ? activeTopic.labelEn : activeTopic.labelVi}
+                      </h2>
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                        {activeTopic.scenarioCount} {text('bài học', 'lessons')}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {isEnMode ? activeTopic.descriptionEn : activeTopic.descriptionVi}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(`/vocabularies/sets/topic:${encodeURIComponent(activeTopic.category)}`)
+                    }
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition inline-flex items-center gap-1.5 shrink-0 cursor-pointer self-start sm:self-center"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>
+                      {text(
+                        `Xem toàn bộ ${activeTopic.wordCount} từ chủ đề này`,
+                        `Browse all ${activeTopic.wordCount} topic words`
+                      )}
+                    </span>
+                  </button>
+                </div>
+
+                {filteredActiveTopicScenarios.length === 0 ? (
+                  <div className="py-10 text-center bg-white dark:bg-gray-800 rounded-2xl border border-gray-200/80 dark:border-gray-700 text-xs text-gray-500">
+                    {text('Không tìm thấy bài học phù hợp.', 'No matching lessons found.')}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {filteredActiveTopicScenarios.map((sc) => (
+                      <div
+                        key={sc.scenarioId || sc.slug}
+                        onClick={() => navigate(`/vocabularies/sets/scenario:${sc.scenarioId}`)}
+                        className="group rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 hover:border-emerald-400 dark:hover:border-emerald-600 p-4 shadow-2xs hover:shadow-sm transition flex flex-col justify-between space-y-3.5 cursor-pointer"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                              <span>{sc.icon}</span>
+                              <span>{isEnMode ? activeTopic.labelEn : activeTopic.labelVi}</span>
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 text-[11px] font-extrabold">
+                              {sc.cefrLevel}
+                            </span>
+                          </div>
+
+                          <h3 className="font-extrabold text-base text-gray-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors line-clamp-1">
+                            {isEnMode ? sc.title : sc.titleVi || sc.title}
+                          </h3>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 leading-relaxed">
+                            {isEnMode ? sc.description : sc.descriptionVi}
+                          </p>
+
+                          {sc.previewWords?.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-1">
+                              {sc.previewWords.slice(0, 5).map((pw) => (
+                                <span
+                                  key={pw}
+                                  className="px-2 py-0.5 rounded-md bg-gray-50 dark:bg-gray-900 border border-gray-200/70 dark:border-gray-700 text-[11px] font-medium text-gray-600 dark:text-gray-300"
+                                >
+                                  {pw}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="pt-2.5 border-t border-gray-100 dark:border-gray-700/80 flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-gray-600 dark:text-gray-300">
+                            {sc.coreCount} {text('cốt lõi', 'core')}
+                            {sc.extendedCount > 0 && (
+                              <span className="text-gray-400 dark:text-gray-500 font-medium">
+                                {' '}
+                                · +{sc.extendedCount} {text('mở rộng', 'ext')}
+                              </span>
+                            )}
+                            {sc.savedCount > 0 && (
+                              <span className="text-emerald-700 dark:text-emerald-400 font-bold ml-1.5">
+                                · {text('Đã lưu', 'Saved')} {sc.savedCount}
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 shrink-0">
+                            <span>{text('Học bài', 'Study')}</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : filteredTopics.length === 0 ? (
+              <div className="py-12 text-center bg-white dark:bg-gray-800 rounded-2xl border border-gray-200/80 dark:border-gray-700 space-y-2">
+                <p className="text-sm font-bold text-gray-700 dark:text-gray-200">
+                  {text('Không tìm thấy chủ đề phù hợp', 'No matching topic found')}
+                </p>
+              </div>
+            ) : (
+              /* Lưới 7 Chủ đề từ vựng */
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredTopics.map((topic) => (
+                  <div
+                    key={topic.category}
+                    onClick={() => setSelectedTopicCategory(topic.category)}
+                    className="group rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 hover:border-emerald-400 dark:hover:border-emerald-600 p-4 shadow-2xs hover:shadow-sm transition flex flex-col justify-between space-y-3.5 cursor-pointer"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                          <span>{topic.icon}</span>
+                          <span>{text('Chủ đề', 'Topic')}</span>
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 text-[11px] font-extrabold">
+                          {topic.scenarioCount} {text('bài học', 'lessons')}
+                        </span>
+                      </div>
+
+                      <h3 className="font-extrabold text-base text-gray-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors line-clamp-1">
+                        {isEnMode ? topic.labelEn : topic.labelVi}
+                      </h3>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 leading-relaxed">
+                        {isEnMode ? topic.descriptionEn : topic.descriptionVi}
+                      </p>
+
+                      {topic.previewWords?.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {topic.previewWords.slice(0, 5).map((pw) => (
+                            <span
+                              key={pw}
+                              className="px-2 py-0.5 rounded-md bg-gray-50 dark:bg-gray-900 border border-gray-200/70 dark:border-gray-700 text-[11px] font-medium text-gray-600 dark:text-gray-300"
+                            >
+                              {pw}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-2.5 border-t border-gray-100 dark:border-gray-700/80 flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-gray-600 dark:text-gray-300">
+                        {topic.wordCount.toLocaleString()} {text('từ', 'words')}
+                        {topic.savedCount > 0 && (
+                          <span className="text-emerald-700 dark:text-emerald-400 font-bold ml-1.5">
+                            · {text('Đã lưu', 'Saved')} {topic.savedCount}
+                          </span>
+                        )}
+                      </span>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
+                        <span>{text('Xem bài học', 'Open lessons')}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
           ) : filteredPresetSets.length === 0 ? (
             <div className="py-12 text-center bg-white dark:bg-gray-800 rounded-2xl border border-gray-200/80 dark:border-gray-700 space-y-2">
               <p className="text-sm font-bold text-gray-700 dark:text-gray-200">
@@ -539,6 +770,7 @@ export default function VocabularyPage() {
               </p>
             </div>
           ) : (
+            /* Danh sách bộ từ Oxford 3000 / 5000 / NGSL */
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredPresetSets.map((item) => {
                 const badgeStyle =

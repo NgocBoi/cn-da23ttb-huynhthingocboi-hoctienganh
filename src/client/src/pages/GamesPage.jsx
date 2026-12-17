@@ -175,14 +175,6 @@ export default function GamesPage() {
     };
   }, []);
 
-  const srsPriorityCount = useMemo(() => {
-    const nowPlus24h = Date.now() + 24 * 60 * 60 * 1000;
-    return vocabularies.filter((v) => {
-      const isDueSoon = v.nextReviewAt && new Date(v.nextReviewAt).getTime() <= nowPlus24h;
-      return v.masteryStatus === 'new' || v.masteryStatus === 'learning' || isDueSoon;
-    }).length;
-  }, [vocabularies]);
-
   const cefrOptions = useMemo(() => {
     return ['A1', 'A2', 'B1', 'B2', 'C1'].map((lvl) => ({
       value: `cefr:${lvl}`,
@@ -415,8 +407,8 @@ export default function GamesPage() {
                     <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
                       {vocabularies.length > 0
                         ? text(
-                            `Ưu tiên ${srsPriorityCount} từ "Mới học" hoặc "Sắp đến hạn ôn (SRS)"`,
-                            `Prioritizes ${srsPriorityCount} new or SRS-due words`
+                            'Ưu tiên các từ "Mới học" hoặc "Sắp đến hạn ôn (SRS)"',
+                            'Prioritizes new or SRS-due words'
                           )
                         : text(
                             'Sổ từ hiện trống — tự động dùng bộ từ gợi ý chuẩn.',
@@ -424,9 +416,6 @@ export default function GamesPage() {
                           )}
                     </p>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
-                    {vocabularies.length} {text('từ', 'words')}
-                  </span>
                 </button>
 
                 <div className="space-y-1.5">
@@ -477,16 +466,6 @@ export default function GamesPage() {
                             <span className="text-xs font-bold text-gray-900 dark:text-white truncate">
                               {opt.title}
                             </span>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {opt.count < 6 && (
-                                <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                                  {text('Tự bổ sung', 'Auto-fill')}
-                                </span>
-                              )}
-                              <span className="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-[11px] font-bold text-gray-600 dark:text-gray-300">
-                                {opt.count} {text('từ', 'w')}
-                              </span>
-                            </div>
                           </button>
                         );
                       })}
@@ -516,16 +495,6 @@ export default function GamesPage() {
                             <span className="text-xs font-bold text-gray-900 dark:text-white truncate">
                               {opt.title}
                             </span>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {opt.count < 6 && (
-                                <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                                  {text('Tự bổ sung', 'Auto-fill')}
-                                </span>
-                              )}
-                              <span className="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-[11px] font-bold text-gray-600 dark:text-gray-300">
-                                {opt.count} {text('đã lưu', 'saved')}
-                              </span>
-                            </div>
                           </button>
                         );
                       })}
@@ -550,11 +519,6 @@ export default function GamesPage() {
                     >
                       <span className="text-xs font-bold text-gray-900 dark:text-white truncate">
                         {opt.title}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-[11px] font-bold text-gray-600 dark:text-gray-300 shrink-0">
-                        {opt.savedCnt > 0
-                          ? `${opt.savedCnt} ${text('đã lưu', 'saved')}`
-                          : text('Từ mẫu chuẩn', 'Standard')}
                       </span>
                     </button>
                   );

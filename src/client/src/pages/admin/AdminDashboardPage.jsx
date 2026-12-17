@@ -6,7 +6,8 @@ import {
   MessageSquare,
   Cpu,
   RefreshCw,
-  Trophy
+  Trophy,
+  Award
 } from 'lucide-react';
 import AdminShell from '../../components/layout/AdminShell';
 import { getAdminDashboardApi } from '../../services/adminService';
@@ -236,6 +237,7 @@ export default function AdminDashboardPage() {
   const kpis = data?.kpis;
   const summary = data?.summary;
   const topScenarios = data?.topScenarios || [];
+  const topLearners = data?.topLearners || [];
   const activeChartCfg = CHART_MODES.find((m) => m.key === chartMode) || CHART_MODES[0];
 
   const aiAvgLatencySeconds =
@@ -528,6 +530,119 @@ export default function AdminDashboardPage() {
                           </td>
                           <td className="py-3 px-4 text-right font-bold text-emerald-700 dark:text-emerald-400">
                             {item.avgScore !== null ? `${item.avgScore}/100` : '—'}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* TẦNG 3B: TOP HỌC VIÊN HỌC NHIỀU NHẤT */}
+            <div className="rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 shadow-xs overflow-hidden">
+              <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-700/80 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                    <Award className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-extrabold text-gray-900 dark:text-white leading-tight">
+                      Top học viên học nhiều nhất
+                    </h2>
+                  </div>
+                </div>
+                <Link
+                  to="/admin/users"
+                  className="text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline shrink-0"
+                >
+                  Quản lý người dùng
+                </Link>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-gray-50/80 dark:bg-gray-900/50 text-[11px] font-extrabold uppercase tracking-wider text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700/80">
+                      <th className="py-3 px-4 w-12">#</th>
+                      <th className="py-3 px-4">Học viên</th>
+                      <th className="py-3 px-4">CEFR</th>
+                      <th className="py-3 px-4 text-right">Hội thoại</th>
+                      <th className="py-3 px-4 text-right">Thời gian nói</th>
+                      <th className="py-3 px-4 text-right">Chuỗi ngày</th>
+                      <th className="py-3 px-4 text-right">Tổng XP</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 dark:divide-gray-700/60">
+                    {topLearners.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="py-8 text-center text-gray-400 dark:text-gray-500"
+                        >
+                          Chưa có dữ liệu hoạt động học tập từ học viên.
+                        </td>
+                      </tr>
+                    ) : (
+                      topLearners.map((item, idx) => (
+                        <tr
+                          key={item.userId}
+                          className="hover:bg-gray-50/70 dark:hover:bg-gray-700/30 transition"
+                        >
+                          <td className="py-3 px-4 font-black text-gray-400">
+                            {idx + 1}
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-2.5">
+                              {item.avatarUrl ? (
+                                <img
+                                  src={item.avatarUrl}
+                                  alt={item.fullName}
+                                  className="w-8 h-8 rounded-full object-cover shrink-0 border border-gray-200 dark:border-gray-700"
+                                />
+                              ) : (
+                                <div className="w-8 h-8 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 font-extrabold text-xs flex items-center justify-center shrink-0">
+                                  {(item.fullName || 'H').trim().charAt(0).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <Link
+                                  to={`/admin/users/${item.userId}`}
+                                  className="font-bold text-gray-900 dark:text-white hover:text-emerald-600 dark:hover:text-emerald-400 transition block truncate"
+                                >
+                                  {item.fullName}
+                                </Link>
+                                <span className="text-[11px] text-gray-500 dark:text-gray-400 block truncate">
+                                  {item.email}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4">
+                            {item.cefrLevel ? (
+                              <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-extrabold">
+                                {item.cefrLevel}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400 font-medium">—</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="font-extrabold text-gray-900 dark:text-white">
+                              {item.totalSessions} phiên
+                            </div>
+                            <div className="text-[11px] text-gray-500 dark:text-gray-400">
+                              {item.completedSessions} hoàn thành
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right font-semibold text-gray-700 dark:text-gray-200">
+                            {item.speakingMinutes} phút
+                          </td>
+                          <td className="py-3 px-4 text-right font-semibold text-gray-700 dark:text-gray-200">
+                            {item.streakDays} ngày
+                          </td>
+                          <td className="py-3 px-4 text-right font-bold text-emerald-700 dark:text-emerald-400">
+                            {item.xp.toLocaleString('vi-VN')} XP
                           </td>
                         </tr>
                       ))

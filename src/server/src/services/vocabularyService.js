@@ -1,5 +1,6 @@
 import Vocabulary from '../models/Vocabulary.js';
 import VocabularyCollection from '../models/VocabularyCollection.js';
+import MasterVocabulary from '../models/MasterVocabulary.js';
 import '../models/Scenario.js';
 import User from '../models/User.js';
 import XPTransaction from '../models/XPTransaction.js';
@@ -235,6 +236,9 @@ export const createVocabularyService = async (userId, data) => {
     exampleTranslation,
     audioUrl,
     scenarioId,
+    scenarioTitle,
+    sessionId,
+    topics,
     collectionName,
     sourceType,
     sourceDataset,
@@ -253,21 +257,77 @@ export const createVocabularyService = async (userId, data) => {
     await ensureCustomCategoryDoc(userId, cleanCollection);
   }
 
-  const existing = await Vocabulary.findOne({
-    userId,
-    word: new RegExp(`^${cleanWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
-  });
+  const wordLower = cleanWord.toLowerCase();
+  const [existing, masterDoc] = await Promise.all([
+    Vocabulary.findOne({
+      userId,
+      word: new RegExp(`^${cleanWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
+    }),
+    MasterVocabulary.findOne({ wordLower })
+      .select('_id cefrLevel phonetic partOfSpeech definitionEn meaningVi exampleEn exampleVi audioUrl topics')
+      .lean()
+      .catch(() => null)
+  ]);
+
+  const mergeTopics = (currentTopics = []) => {
+    const set = new Set([
+      ...(Array.isArray(currentTopics) ? currentTopics : []),
+      ...(Array.isArray(topics) ? topics : []),
+      ...(Array.isArray(masterDoc?.topics) ? masterDoc.topics : [])
+    ].filter(Boolean));
+    if (set.size > 1 && set.has('General')) set.delete('General');
+    return Array.from(set);
+  };
+
+  const buildUpdatedContexts = (currentContexts = []) => {
+    const list = Array.isArray(currentContexts) ? [...currentContexts] : [];
+    const cleanSent = String(exampleSentence || '').trim();
+    if (!cleanSent && !scenarioId && !sessionId) return list;
+
+    const sentLower = cleanSent.toLowerCase();
+    const alreadyExists = list.some(
+      (c) =>
+        (sentLower && String(c.sentence || '').trim().toLowerCase() === sentLower) ||
+        (sessionId && c.sessionId && String(c.sessionId) === String(sessionId) && !sentLower)
+    );
+    if (alreadyExists) return list;
+
+    list.unshift({
+      scenarioId: scenarioId || null,
+      scenarioTitle: String(scenarioTitle || '').trim(),
+      sessionId: sessionId || null,
+      sentence: cleanSent,
+      savedAt: new Date()
+    });
+    return list.slice(0, 5);
+  };
 
   if (existing) {
     if (meaning) existing.meaning = meaning.trim();
     if (phonetic) existing.phonetic = phonetic.trim();
+    else if (!existing.phonetic && masterDoc?.phonetic) existing.phonetic = masterDoc.phonetic;
+
     if (partOfSpeech !== undefined && partOfSpeech !== '') existing.partOfSpeech = String(partOfSpeech).trim();
+    else if (!existing.partOfSpeech && masterDoc?.partOfSpeech) existing.partOfSpeech = masterDoc.partOfSpeech;
+
     if (description !== undefined) existing.description = String(description).trim();
     if (exampleSentence) existing.exampleSentence = exampleSentence.trim();
+    else if (!existing.exampleSentence && masterDoc?.exampleEn) existing.exampleSentence = masterDoc.exampleEn;
+
     if (exampleTranslation) existing.exampleTranslation = exampleTranslation.trim();
+    else if (!existing.exampleTranslation && masterDoc?.exampleVi) existing.exampleTranslation = masterDoc.exampleVi;
+
     if (audioUrl) existing.audioUrl = audioUrl.trim();
+    else if (!existing.audioUrl && masterDoc?.audioUrl) existing.audioUrl = masterDoc.audioUrl;
+
     if (cefrLevel) existing.cefrLevel = cefrLevel.trim();
+    else if (!existing.cefrLevel && masterDoc?.cefrLevel) existing.cefrLevel = masterDoc.cefrLevel;
+
     if (sourceDataset) existing.sourceDataset = sourceDataset.trim();
+    if (!existing.masterVocabId && masterDoc?._id) existing.masterVocabId = masterDoc._id;
+
+    existing.topics = mergeTopics(existing.topics);
+    existing.contexts = buildUpdatedContexts(existing.contexts);
 
     if (scenarioId) {
       if (!existing.scenarioId) {
@@ -294,19 +354,22 @@ export const createVocabularyService = async (userId, data) => {
   const newVocab = await Vocabulary.create({
     userId,
     word: cleanWord,
-    phonetic: phonetic?.trim() || '',
-    partOfSpeech: partOfSpeech?.trim() || '',
-    meaning: meaning?.trim() || 'Từ vựng lưu từ ngữ cảnh hội thoại',
-    description: description?.trim() || '',
-    exampleSentence: exampleSentence?.trim() || '',
-    exampleTranslation: exampleTranslation?.trim() || '',
-    audioUrl: audioUrl?.trim() || '',
+    phonetic: phonetic?.trim() || masterDoc?.phonetic || '',
+    partOfSpeech: partOfSpeech?.trim() || masterDoc?.partOfSpeech || '',
+    meaning: meaning?.trim() || masterDoc?.meaningVi || 'Từ vựng lưu từ ngữ cảnh hội thoại',
+    description: description?.trim() || masterDoc?.definitionEn || '',
+    exampleSentence: exampleSentence?.trim() || masterDoc?.exampleEn || '',
+    exampleTranslation: exampleTranslation?.trim() || masterDoc?.exampleVi || '',
+    audioUrl: audioUrl?.trim() || masterDoc?.audioUrl || '',
     scenarioId: scenarioId || null,
     scenarioIds: scenarioId ? [scenarioId] : [],
     collectionName: cleanCollection,
     sourceType: resolvedSourceType,
     sourceDataset: sourceDataset?.trim() || '',
-    cefrLevel: cefrLevel?.trim() || '',
+    cefrLevel: cefrLevel?.trim() || masterDoc?.cefrLevel || '',
+    masterVocabId: masterDoc?._id || null,
+    topics: mergeTopics([]),
+    contexts: buildUpdatedContexts([]),
     masteryStatus: 'new',
     nextReviewAt: new Date()
   });
@@ -332,7 +395,7 @@ export const createVocabularyService = async (userId, data) => {
 
 export const bulkCreateVocabulariesService = async (
   userId,
-  { items = [], scenarioId = null, collectionName = '', sourceType, sourceDataset = '' } = {}
+  { items = [], scenarioId = null, scenarioTitle = '', sessionId = null, topics = [], collectionName = '', sourceType, sourceDataset = '' } = {}
 ) => {
   if (!Array.isArray(items) || items.length === 0) {
     return {
@@ -363,6 +426,9 @@ export const bulkCreateVocabulariesService = async (
       exampleTranslation: rawItem?.exampleTranslation || '',
       audioUrl: rawItem?.audioUrl || '',
       scenarioId: rawItem?.scenarioId || scenarioId || null,
+      scenarioTitle: rawItem?.scenarioTitle || scenarioTitle || '',
+      sessionId: rawItem?.sessionId || sessionId || null,
+      topics: Array.isArray(rawItem?.topics) ? rawItem.topics : topics,
       collectionName:
         rawItem?.collectionName !== undefined ? rawItem.collectionName : collectionName,
       sourceType: rawItem?.sourceType || sourceType,

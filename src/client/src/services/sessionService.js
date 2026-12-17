@@ -32,6 +32,14 @@ export const getSessionByIdApi = async (sessionId) => {
 };
 
 /**
+ * Lấy danh sách từ vựng phát hiện trong hội thoại kèm trạng thái lưu & SRS
+ */
+export const getSessionDetectedVocabApi = async (sessionId) => {
+  const response = await api.get(`/sessions/${sessionId}/vocabularies`);
+  return response.data;
+};
+
+/**
  * Lấy danh sách lịch sử các phiên của người dùng
  * @param {Object} params - { status, limit, page }
  */

@@ -13,6 +13,9 @@ import {
   deleteCategory,
   getPresetSets,
   getPresetSetDetail,
+  getVocabTopics,
+  getVocabTopicDetail,
+  getScenarioMasterVocab,
   lookupDictionaryWord,
   getDailyReview,
   evaluateVocabSentence,
@@ -26,6 +29,9 @@ router.use(authMiddleware);
 // Static and collection sub-routes MUST precede /:id routes
 router.get('/presets', getPresetSets);
 router.get('/presets/:slug', getPresetSetDetail);
+router.get('/topics', getVocabTopics);
+router.get('/topics/:category', getVocabTopicDetail);
+router.get('/scenarios/:slugOrId/words', getScenarioMasterVocab);
 router.get('/dictionary/lookup', lookupDictionaryWord);
 router.get('/categories', getCategories);
 router.post('/categories', createCategory);

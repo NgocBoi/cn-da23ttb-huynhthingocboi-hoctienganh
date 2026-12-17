@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { Volume2, ChevronDown, ChevronUp } from 'lucide-react';
+import { Volume2, ChevronDown, ChevronUp, PlayCircle, X, ExternalLink } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import useSpeechSynthesis from '../hooks/useSpeechSynthesis';
 
@@ -360,6 +360,50 @@ const CONSONANTS = [
   }
 ];
 
+const PHONEME_YOUTUBE_IDS = {
+  // 15 Vowels (American English — Sounds American)
+  v_aa: 'R5CY1UniS68',
+  v_ae: 'mynucZiy-Ug',
+  v_ah: 'X1utTZqC3AI',
+  v_eh: 'OLG3cCLcNiI',
+  v_ei: '0RXzfRcjk-s',
+  v_er: '6ppOrwjvslc',
+  v_ih: 'Ok_HG-0lNCA',
+  v_iy: 'PIu5WDIco0I',
+  v_ax: 'm1mDSUSwNls',
+  v_ow: '4kPJLHiiGdU',
+  v_uh: 'moLTR-dLQQY',
+  v_uw: 'lkM6CKBM2ns',
+  v_aw: '-V690OA75bA',
+  v_ay: '8uD-GuuSgyk',
+  v_oy: 'ZfjPBN22mK8',
+  // 24 Consonants (American English — Sounds American)
+  c_b: 'LbCOXRz7Uf8',
+  c_ch: 'WoyI_omRpcw',
+  c_d: 'N73xPe0x79g',
+  c_f: '05f62-73nrY',
+  c_g: 'vP5XKYvxe0Q',
+  c_h: 'dV6At0g4n78',
+  c_jh: 'zJJ3hhHtjtI',
+  c_k: 'zxrveu6yu6E',
+  c_l: 'JamM8TgB_AA',
+  c_m: 'tkiN8BsBEfA',
+  c_n: '1eyr7O4TFmI',
+  c_ng: '5xVq8T88oJw',
+  c_p: 'V_n_rUKQSew',
+  c_r: 'q5a2-KuHkBU',
+  c_s: '6hWPXaPXrnQ',
+  c_zh: 'k8ImSmVOSVA',
+  c_sh: 'wINb4HFguck',
+  c_t: 'mLlotV_0dRI',
+  c_dh: 'EZb_EWVCUoE',
+  c_th: 'qC0l6GQZtM4',
+  c_v: 'U5Oro6v0klg',
+  c_w: 'nMB5mX_PGHQ',
+  c_y: '1G8SCotE2yg',
+  c_z: 'ky7Jh9Bbjts'
+};
+
 function PhonemeGridSection({ title, items, selectedId, playingId, onSelectItem }) {
   return (
     <section className="space-y-4">
@@ -420,6 +464,7 @@ export default function PronunciationPage() {
 
   const [selectedSound, setSelectedSound] = useState(null);
   const [isDetailCollapsed, setIsDetailCollapsed] = useState(false);
+  const [videoSound, setVideoSound] = useState(null);
   const [playingId, setPlayingId] = useState(null);
   const [speakRate] = useState(0.85);
 
@@ -449,6 +494,28 @@ export default function PronunciationPage() {
       stopActiveAudio();
     };
   }, [stopActiveAudio]);
+
+  useEffect(() => {
+    if (!videoSound) return undefined;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') {
+        setVideoSound(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [videoSound]);
+
+  const handleOpenVideo = useCallback(
+    (item) => {
+      const youtubeId = item ? PHONEME_YOUTUBE_IDS[item.id] : null;
+      if (!youtubeId) return;
+      stopActiveAudio();
+      setPlayingId((prev) => (prev === item.id ? null : prev));
+      setVideoSound({ ...item, youtubeId });
+    },
+    [stopActiveAudio]
+  );
 
   const playSingleWord = useCallback(
     (itemId, word) => {
@@ -610,6 +677,16 @@ export default function PronunciationPage() {
                 >
                   <Volume2 className="w-3.5 h-3.5" />
                 </button>
+                {PHONEME_YOUTUBE_IDS[selectedSound.id] && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenVideo(selectedSound)}
+                    className="w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0 transition cursor-pointer"
+                    title={isEnMode ? 'Watch video guide' : 'Xem video khẩu hình'}
+                  >
+                    <PlayCircle className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setIsDetailCollapsed(false)}
@@ -651,15 +728,29 @@ export default function PronunciationPage() {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setIsDetailCollapsed(true)}
-                    aria-label={isEnMode ? 'Collapse details' : 'Thu gọn'}
-                    title={isEnMode ? 'Collapse' : 'Thu gọn'}
-                    className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/60 transition shrink-0 cursor-pointer"
-                  >
-                    <ChevronDown className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {PHONEME_YOUTUBE_IDS[selectedSound.id] && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenVideo(selectedSound)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition shrink-0 cursor-pointer"
+                        title={isEnMode ? 'Watch mouth shape & tongue guide' : 'Xem video khẩu hình'}
+                      >
+                        <PlayCircle className="w-3.5 h-3.5" />
+                        <span>{isEnMode ? 'Video' : 'Xem video'}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setIsDetailCollapsed(true)}
+                      aria-label={isEnMode ? 'Collapse details' : 'Thu gọn'}
+                      title={isEnMode ? 'Collapse' : 'Thu gọn'}
+                      className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/60 transition shrink-0 cursor-pointer"
+                    >
+                      <ChevronDown className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 {Array.isArray(selectedSound.moreWords) && selectedSound.moreWords.length > 0 && (
@@ -690,6 +781,80 @@ export default function PronunciationPage() {
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal xem video hướng dẫn phát âm (Sounds American — YouTube Embed) */}
+      {videoSound && (
+        <div
+          onClick={() => setVideoSound(null)}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`/${videoSound.symbol}/`}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 sm:px-5 py-3.5 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-lg font-black text-gray-900 dark:text-white">
+                    /{videoSound.symbol}/
+                  </span>
+                  <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                    “{videoSound.word}”
+                  </span>
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                  {isEnMode
+                    ? 'American English Pronunciation Video Guide'
+                    : 'Hướng dẫn phát âm chi tiết (Chuẩn Anh–Mỹ)'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setVideoSound(null)}
+                aria-label={isEnMode ? 'Close video' : 'Đóng video'}
+                className="p-1.5 rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative w-full aspect-video bg-black">
+              <iframe
+                key={videoSound.youtubeId}
+                src={`https://www.youtube-nocookie.com/embed/${videoSound.youtubeId}?rel=0&modestbranding=1`}
+                title={`Pronunciation guide for /${videoSound.symbol}/ (${videoSound.word})`}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                className="absolute inset-0 w-full h-full border-0"
+              />
+            </div>
+
+            <div className="px-4 sm:px-5 py-3.5 bg-gray-50/80 dark:bg-gray-800/60 space-y-2">
+              <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
+                {isEnMode ? videoSound.tipEn : videoSound.tipVi}
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-500 dark:text-gray-400 pt-1 border-t border-gray-200/70 dark:border-gray-700/70">
+                <span>
+                  {isEnMode ? 'Source: Sounds American (YouTube)' : 'Nguồn: Sounds American (YouTube)'}
+                </span>
+                <a
+                  href={`https://www.youtube.com/watch?v=${videoSound.youtubeId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
+                >
+                  <span>{isEnMode ? 'Open on YouTube' : 'Mở trên YouTube'}</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
           </div>
         </div>
       )}

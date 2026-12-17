@@ -307,8 +307,7 @@ export default function AdminAiMonitorPage() {
                 {kpis.totalCalls.current}
               </p>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5">
-                Thành công: <strong>{kpis.successCalls.current}</strong> • Kỳ trước:{' '}
-                {kpis.totalCalls.previous}
+                Thành công: <strong>{kpis.successCalls.current}</strong>
               </p>
             </div>
 
@@ -321,8 +320,7 @@ export default function AdminAiMonitorPage() {
                 {kpis.errorRate.current}%
               </p>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5">
-                Số lượt lỗi: <strong>{kpis.errorCalls.current}</strong> • Kỳ trước:{' '}
-                {kpis.errorRate.previous}%
+                Số lượt lỗi: <strong>{kpis.errorCalls.current}</strong>
               </p>
             </div>
 

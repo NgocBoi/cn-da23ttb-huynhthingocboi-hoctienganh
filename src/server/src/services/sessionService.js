@@ -11,6 +11,10 @@ import * as feedbackService from './feedbackService.js';
 import * as gamificationService from './gamificationService.js';
 import * as azureSpeechService from './azureSpeechService.js';
 import {
+  extractSessionVocabularies,
+  syncSessionVocabularyAndSrs
+} from './sessionVocabService.js';
+import {
   syncSpeakingTimeForSession,
   recordSessionActiveTime,
   getVietnamDateString
@@ -40,7 +44,10 @@ const runPronunciationBackfill = async (unassessedVoiceMsgs = []) => {
     unassessedVoiceMsgs.map(async (msg) => {
       const cleanRel = String(msg.audioUrl).replace(/^\/+/, '');
       const resolvedPath = path.join(SERVER_ROOT_DIR, cleanRel);
-      const pa = await azureSpeechService.assessPronunciationFromFile({ audioFilePath: resolvedPath });
+      const pa = await azureSpeechService.assessPronunciationFromFile({
+        audioFilePath: resolvedPath,
+        referenceText: String(msg.content || '').trim()
+      });
       return { msg, pa };
     })
   );
@@ -518,7 +525,10 @@ export const sendMessage = async ({
       feature: 'conversation_turn'
     }),
     shouldAssessPronunciation
-      ? azureSpeechService.assessPronunciationFromFile({ audioFilePath })
+      ? azureSpeechService.assessPronunciationFromFile({
+          audioFilePath,
+          referenceText: content.trim()
+        })
       : Promise.resolve(null)
   ]);
 
@@ -775,6 +785,18 @@ export const completeSession = async ({
   const now = new Date();
   session.completedAt = session.completedAt || now;
 
+  // 1B. Trích xuất từ vựng xuất hiện trong hội thoại & đồng bộ spokenCount/SRS cho Sổ từ cá nhân
+  try {
+    const detectedVocabularies = await syncSessionVocabularyAndSrs({
+      userId,
+      session,
+      scenario: effectiveScenario
+    });
+    session.feedback.detectedVocabularies = detectedVocabularies;
+  } catch (err) {
+    console.warn('[sessionService] Không thể đồng bộ từ vựng hội thoại & SRS:', err.message);
+  }
+
   // Cộng khoảng tương tác thực tế cuối phiên nếu có (không dùng completedAt - startedAt)
   if (Number(activeSecondsDelta) > 0) {
     recordSessionActiveTime(session, {
@@ -1003,5 +1025,31 @@ export const recordActiveTimeForSession = async ({
     recorded: added,
     durationSeconds: session.durationSeconds || 0
   };
+};
+
+/**
+ * Lấy danh sách từ vựng phát hiện trong hội thoại kèm trạng thái lưu & SRS mới nhất
+ * (GET /api/sessions/:id/vocabularies)
+ */
+export const getSessionDetectedVocabularies = async ({ sessionId, userId }) => {
+  if (!mongoose.Types.ObjectId.isValid(sessionId)) {
+    throw new AppError('Định dạng mã phiên hội thoại không hợp lệ.', 400, 'INVALID_SESSION_ID');
+  }
+
+  const session = await ConversationSession.findById(sessionId).populate('scenarioId');
+  if (!session) {
+    throw new AppError('Không tìm thấy phiên luyện tập.', 404, 'SESSION_NOT_FOUND');
+  }
+
+  if (session.userId.toString() !== userId.toString()) {
+    throw new AppError('Bạn không có quyền truy cập phiên luyện tập này.', 403, 'FORBIDDEN_RESOURCE');
+  }
+
+  const effectiveScenario = session.scenarioSnapshot || session.scenarioId;
+  return extractSessionVocabularies({
+    userId,
+    session,
+    scenario: effectiveScenario
+  });
 };
 

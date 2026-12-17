@@ -200,7 +200,12 @@ export const getAdminDashboard = async (rangeKey = '30d') => {
     gamePlayEventsPrevious,
     publishedScenariosCount,
     gameRecordsInWindow,
-    topScenariosAgg
+    topScenariosAgg,
+    allLearners,
+    learnerSessionAgg,
+    learnerSpeakingAgg,
+    learnerGameAgg,
+    learnerVocabAgg
   ] = await Promise.all([
     User.countDocuments(LEARNER_ROLE_FILTER),
     User.countDocuments({ ...LEARNER_ROLE_FILTER, isActive: false }),
@@ -331,6 +336,68 @@ export const getAdminDashboard = async (rangeKey = '30d') => {
       { $unwind: { path: '$scenarioDoc', preserveNullAndEmptyArrays: true } },
       { $sort: { totalSessions: -1, completedSessions: -1, lastPracticedAt: -1 } },
       { $limit: 5 }
+    ]),
+    User.find(LEARNER_ROLE_FILTER)
+      .select('fullName email avatarUrl cefrLevel xp streakDays lastActiveDate isActive')
+      .lean(),
+    ConversationSession.aggregate([
+      {
+        $match: {
+          ...nonAdminUserMatch,
+          isDeleted: { $ne: true }
+        }
+      },
+      {
+        $group: {
+          _id: '$userId',
+          totalSessions: { $sum: 1 },
+          completedSessions: {
+            $sum: { $cond: [{ $eq: ['$status', 'completed'] }, 1, 0] }
+          }
+        }
+      }
+    ]),
+    SpeakingTimeLog.aggregate([
+      {
+        $match: {
+          ...nonAdminUserMatch
+        }
+      },
+      {
+        $group: {
+          _id: '$userId',
+          totalMinutes: { $sum: '$minutes' },
+          totalSeconds: { $sum: '$durationSeconds' }
+        }
+      }
+    ]),
+    GameRecord.aggregate([
+      {
+        $match: {
+          ...nonAdminUserMatch
+        }
+      },
+      {
+        $group: {
+          _id: '$userId',
+          totalGamesPlayed: { $sum: '$gamesPlayed' }
+        }
+      }
+    ]),
+    Vocabulary.aggregate([
+      {
+        $match: {
+          ...nonAdminUserMatch
+        }
+      },
+      {
+        $group: {
+          _id: '$userId',
+          reviewedVocab: {
+            $sum: { $cond: [{ $gt: ['$reviewCount', 0] }, 1, 0] }
+          }
+        }
+      }
     ])
   ]);
 
@@ -487,6 +554,59 @@ export const getAdminDashboard = async (rangeKey = '30d') => {
     };
   });
 
+  // Top 5 học viên học nhiều nhất
+  const learnerSessionMap = new Map(learnerSessionAgg.map((s) => [String(s._id), s]));
+  const learnerSpeakingMap = new Map(learnerSpeakingAgg.map((s) => [String(s._id), s]));
+  const learnerGameMap = new Map(learnerGameAgg.map((g) => [String(g._id), g]));
+  const learnerVocabMap = new Map(learnerVocabAgg.map((v) => [String(v._id), v]));
+
+  const topLearners = allLearners
+    .map((u) => {
+      const uid = String(u._id);
+      const sess = learnerSessionMap.get(uid);
+      const sp = learnerSpeakingMap.get(uid);
+      const gm = learnerGameMap.get(uid);
+      const vb = learnerVocabMap.get(uid);
+
+      const totalSessions = sess?.totalSessions || 0;
+      const completedSessions = sess?.completedSessions || 0;
+      const totalGamesPlayed = gm?.totalGamesPlayed || 0;
+      const reviewedVocab = vb?.reviewedVocab || 0;
+      const speakingMinutes = Math.max(
+        Math.round(sp?.totalMinutes || 0),
+        Math.round((sp?.totalSeconds || 0) / 60)
+      );
+      const totalActivities = totalSessions + totalGamesPlayed + reviewedVocab;
+      const streakDays = getEffectiveStreakDays(u);
+      const xp = u.xp || 0;
+
+      return {
+        userId: uid,
+        fullName: u.fullName || 'Học viên',
+        email: u.email || '',
+        avatarUrl: u.avatarUrl || '',
+        cefrLevel: u.cefrLevel || null,
+        isActive: u.isActive !== false,
+        totalSessions,
+        completedSessions,
+        totalGamesPlayed,
+        reviewedVocab,
+        totalActivities,
+        speakingMinutes,
+        streakDays,
+        xp
+      };
+    })
+    .filter((u) => u.totalActivities > 0 || u.speakingMinutes > 0 || u.xp > 0)
+    .sort(
+      (a, b) =>
+        b.totalActivities - a.totalActivities ||
+        b.speakingMinutes - a.speakingMinutes ||
+        b.xp - a.xp ||
+        b.streakDays - a.streakDays
+    )
+    .slice(0, 5);
+
   return {
     range,
     days,
@@ -506,6 +626,7 @@ export const getAdminDashboard = async (rangeKey = '30d') => {
       publishedScenarios: publishedScenariosCount
     },
     topScenarios,
+    topLearners,
     kpis: {
       newUsers: buildComparisonMetric(newUsersCurrent, newUsersPrevious),
       activeUsersInRange: buildComparisonMetric(

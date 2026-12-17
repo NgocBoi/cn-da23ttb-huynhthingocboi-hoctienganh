@@ -68,6 +68,23 @@ export const getPresetVocabSetDetailApi = async (slug, params = {}) => {
   return response.data;
 };
 
+export const getVocabTopicsApi = async () => {
+  const response = await api.get('/vocabularies/topics');
+  return response.data;
+};
+
+export const getVocabTopicDetailApi = async (category, params = {}) => {
+  const response = await api.get(`/vocabularies/topics/${encodeURIComponent(category)}`, {
+    params
+  });
+  return response.data;
+};
+
+export const getScenarioMasterVocabApi = async (slugOrId) => {
+  const response = await api.get(`/vocabularies/scenarios/${encodeURIComponent(slugOrId)}/words`);
+  return response.data;
+};
+
 export const lookupDictionaryWordApi = async (word) => {
   const response = await api.get('/vocabularies/dictionary/lookup', {
     params: { word }

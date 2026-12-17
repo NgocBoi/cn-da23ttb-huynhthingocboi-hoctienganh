@@ -33,13 +33,18 @@ export const isAzureSpeechConfigured = () => {
 };
 
 /**
- * Chấm điểm phát âm không kịch bản (Unscripted Pronunciation Assessment) qua Azure Speech REST API
+ * Chấm điểm phát âm qua Azure Speech REST API (có referenceText sẽ đối chiếu đúng từng từ học viên đã nói)
  * @param {Object} params
  * @param {string} params.audioFilePath - Đường dẫn file .wav PCM 16kHz mono trên server
+ * @param {string} [params.referenceText=''] - Văn bản câu nói gốc cần chấm phát âm
  * @param {string} [params.language='en-US']
  * @returns {Promise<Object|null>}
  */
-export const assessPronunciationFromFile = async ({ audioFilePath, language = 'en-US' } = {}) => {
+export const assessPronunciationFromFile = async ({
+  audioFilePath,
+  referenceText = '',
+  language = 'en-US'
+} = {}) => {
   if (!isAzureSpeechConfigured()) return null;
   if (!audioFilePath || !String(audioFilePath).toLowerCase().endsWith('.wav')) {
     return null;
@@ -63,12 +68,13 @@ export const assessPronunciationFromFile = async ({ audioFilePath, language = 'e
     language
   )}&format=detailed`;
 
+  const cleanedRef = String(referenceText || '').trim();
   const assessmentConfig = {
-    ReferenceText: '',
+    ReferenceText: cleanedRef,
     GradingSystem: 'HundredMark',
     Granularity: 'Word',
     Dimension: 'Comprehensive',
-    EnableMiscue: false,
+    EnableMiscue: Boolean(cleanedRef),
     EnableProsodyAssessment: true
   };
 

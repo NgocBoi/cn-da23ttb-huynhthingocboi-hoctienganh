@@ -345,4 +345,26 @@ export const recordActiveTime = async (req, res, next) => {
   }
 };
 
+/**
+ * @route   GET /api/sessions/:id/vocabularies
+ * @desc    Trích xuất từ vựng xuất hiện trong hội thoại kèm trạng thái Sổ từ cá nhân
+ * @access  Private (JWT Required)
+ */
+export const getSessionVocabularies = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { id } = req.params;
+    const data = await sessionService.getSessionDetectedVocabularies({
+      sessionId: id,
+      userId
+    });
+    res.status(200).json({
+      status: 'success',
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 

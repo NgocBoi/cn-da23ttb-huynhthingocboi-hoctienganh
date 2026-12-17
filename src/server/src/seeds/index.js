@@ -8,6 +8,7 @@ import { questionsData } from './seedQuestions.js';
 import { syncBuiltInScenarios } from './seedScenarios.js';
 import { seedAdmin } from './seedAdmin.js';
 import { seedLearners } from './seedLearners.js';
+import { syncMasterVocabularies } from '../services/masterVocabSyncService.js';
 import { getOrCreateSurveyConfig } from '../services/onboardingSurveyService.js';
 
 export async function runAllSeeds() {
@@ -40,6 +41,12 @@ export async function runAllSeeds() {
     );
     console.log(
       `[Seed] ✓ Đã đồng bộ ${scenarioSync.total} tình huống giao tiếp (thêm mới: ${scenarioSync.created}, cập nhật: ${scenarioSync.updated}).`
+    );
+
+    console.log('[Seed] Đang hợp nhất MasterVocabulary (Oxford 3000 + Oxford 5000 + NGSL + 32 Scenarios)...');
+    const masterVocabSync = await syncMasterVocabularies();
+    console.log(
+      `[Seed] ✓ MasterVocabulary: ${masterVocabSync.totalUnique} từ duy nhất (đầy đủ: ${masterVocabSync.completeCount}, cần nghĩa Vi: ${masterVocabSync.needsViCount}).`
     );
 
     console.log('[Seed] Hoàn tất nạp toàn bộ dữ liệu mẫu ban đầu!');

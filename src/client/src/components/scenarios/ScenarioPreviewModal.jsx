@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Target,
@@ -17,6 +17,7 @@ import { useLanguage } from '../../contexts/LanguageContext';
 import { getScenarioCategoryLabel } from '../../utils/scenarioCategories';
 import { getScenarioJourneyContent, getScenarioCoverImage } from '../../utils/journeyContent';
 import { getScenarioProgress, getPhaseLabel } from '../../utils/learningProgressStorage';
+import { getScenarioMasterVocabApi } from '../../services/vocabularyService';
 
 export default function ScenarioPreviewModal({
   scenario,
@@ -31,6 +32,32 @@ export default function ScenarioPreviewModal({
   const { language } = useLanguage();
   const isEnMode = language === 'en';
   const text = (vi, en) => (isEnMode ? en : vi);
+
+  const [masterVocabInfo, setMasterVocabInfo] = useState(null);
+
+  useEffect(() => {
+    if (!isOpen || !scenario || !user?._id) {
+      setMasterVocabInfo(null);
+      return undefined;
+    }
+    let active = true;
+    const targetKey = scenario.slug || scenario._id;
+    if (!targetKey) return undefined;
+
+    getScenarioMasterVocabApi(targetKey)
+      .then((res) => {
+        if (active && res?.data) {
+          setMasterVocabInfo(res.data);
+        }
+      })
+      .catch(() => {
+        if (active) setMasterVocabInfo(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, scenario?._id, scenario?.slug, user?._id]);
 
   const startAction = onStartPractice || onStart;
 
@@ -124,35 +151,97 @@ export default function ScenarioPreviewModal({
           )}
 
           {/* Số lượng từ vựng và mẫu câu sẽ học */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <BookOpen className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-base font-extrabold text-gray-900 dark:text-white leading-none">
-                  {vocabularies.length} {text('Từ vựng', 'Words')}
-                </div>
-                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
-                  {text('Thẻ Flashcard & phát âm', 'Flashcards & pronunciation')}
-                </p>
-              </div>
-            </div>
+          {(() => {
+            const coreWordsList = masterVocabInfo?.coreWords || [];
+            const extendedCount = masterVocabInfo?.extendedWords?.length || 0;
+            const totalCore = coreWordsList.length || vocabularies.length;
+            const masteredCore = coreWordsList.filter(
+              (w) => w.savedDoc?.masteryStatus === 'mastered'
+            ).length;
+            const savedCore = coreWordsList.filter((w) => Boolean(w.savedDoc)).length;
 
-            <div className="p-3.5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-800/50 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
-                <MessageSquareText className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-base font-extrabold text-gray-900 dark:text-white leading-none">
-                  {patterns.length} {text('Mẫu câu', 'Patterns')}
+            const statusSubText =
+              masteredCore > 0
+                ? text(`Đã thuộc ${masteredCore}/${totalCore} từ khóa`, `Mastered ${masteredCore}/${totalCore}`)
+                : savedCore > 0
+                ? text(`Đã lưu ${savedCore}/${totalCore} từ khóa`, `Saved ${savedCore}/${totalCore}`)
+                : extendedCount > 0
+                ? text(`+${extendedCount} từ mở rộng Oxford/NGSL`, `+${extendedCount} Oxford/NGSL words`)
+                : text('Thẻ Flashcard & phát âm', 'Flashcards & pronunciation');
+
+            return (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                      <BookOpen className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-base font-extrabold text-gray-900 dark:text-white leading-none">
+                        {vocabularies.length} {text('Từ vựng', 'Words')}
+                      </div>
+                      <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold mt-1">
+                        {statusSubText}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-800/50 flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                      <MessageSquareText className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-base font-extrabold text-gray-900 dark:text-white leading-none">
+                        {patterns.length} {text('Mẫu câu', 'Patterns')}
+                      </div>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                        {text('Cấu trúc & mục đích dùng', 'Structure & usage')}
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
-                  {text('Cấu trúc & mục đích dùng', 'Structure & usage')}
-                </p>
+
+                {vocabularies.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {vocabularies.map((v, vIdx) => {
+                      const matchedCore = coreWordsList.find(
+                        (cw) => String(cw.word || '').trim().toLowerCase() === String(v.word || '').trim().toLowerCase()
+                      );
+                      const mStatus = matchedCore?.savedDoc?.masteryStatus || null;
+                      const isSaved = Boolean(matchedCore?.savedDoc);
+                      const chipCls =
+                        mStatus === 'mastered'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                          : mStatus === 'learning'
+                          ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300'
+                          : isSaved
+                          ? 'bg-teal-50 dark:bg-teal-950/50 border-teal-200 dark:border-teal-700 text-teal-700 dark:text-teal-300'
+                          : 'bg-gray-50 dark:bg-gray-900/50 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300';
+                      const dotTitle =
+                        mStatus === 'mastered'
+                          ? text('Đã nhớ tốt', 'Mastered')
+                          : mStatus === 'learning'
+                          ? text('Đang ôn', 'Learning')
+                          : isSaved
+                          ? text('Đã lưu trong sổ từ', 'Saved in notebook')
+                          : text('Chưa lưu', 'Not saved yet');
+
+                      return (
+                        <span
+                          key={`${v.word}_${vIdx}`}
+                          title={dotTitle}
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${chipCls}`}
+                        >
+                          <span>{v.word}</span>
+                          {mStatus === 'mastered' && <span>✓</span>}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Phân vai */}
           {(scenario.aiRole || scenario.userRole) && (

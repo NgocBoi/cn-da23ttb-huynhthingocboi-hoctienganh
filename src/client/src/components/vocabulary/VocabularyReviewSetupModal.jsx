@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Layers, Sparkles, Loader2 } from 'lucide-react';
+import { X, Layers, Sparkles, Loader2, ChevronDown, ChevronUp } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { startVocabSpeakingSessionApi } from '../../services/sessionService';
 
@@ -81,7 +81,7 @@ function ModeIllustration({ type }) {
 
   // make_sentence
   return (
-    <svg viewBox="0 0 180 86" className="w-full h-20" fill="none" aria-hidden="true">
+    <svg viewBox="0 0 180 86" className="w-full h-14" fill="none" aria-hidden="true">
       <rect x="18" y="14" width="144" height="56" rx="12" className="fill-white dark:fill-gray-800 stroke-gray-200 dark:stroke-gray-700" strokeWidth="1.6" />
       <rect x="30" y="25" width="38" height="7" rx="3.5" className="fill-gray-300 dark:fill-gray-600" />
       <rect x="74" y="24" width="46" height="9" rx="4.5" className="fill-emerald-500/20 stroke-emerald-500" strokeWidth="1.3" />
@@ -122,6 +122,7 @@ export default function VocabularyReviewSetupModal({
   const [wordLimit, setWordLimit] = useState(10);
   const [startingSpeaking, setStartingSpeaking] = useState(false);
   const [speakingError, setSpeakingError] = useState('');
+  const [showWordPreview, setShowWordPreview] = useState(false);
 
   // Build available collections cleanly from DB props
   const sourceGroups = useMemo(() => {
@@ -176,6 +177,8 @@ export default function VocabularyReviewSetupModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    setSpeakingError('');
+    let nextSource = 'random';
     if (defaultSourceKey) {
       const existsInExisting =
         defaultSourceKey === 'random' ||
@@ -184,10 +187,10 @@ export default function VocabularyReviewSetupModal({
         sourceGroups.customOptions.some((o) => o.key === defaultSourceKey) ||
         sourceGroups.presetOptions.some((o) => o.key === defaultSourceKey) ||
         (previewSet?.key === defaultSourceKey && previewSet?.cards?.length > 0);
-      setSelectedSource(existsInExisting ? defaultSourceKey : 'random');
-    } else {
-      setSelectedSource('random');
+      nextSource = existsInExisting ? defaultSourceKey : 'random';
     }
+    setSelectedSource(nextSource);
+    setShowWordPreview(nextSource === 'due');
   }, [isOpen, defaultSourceKey, sourceGroups, previewSet]);
 
   const selectedSourceInfo = useMemo(() => {
@@ -234,6 +237,41 @@ export default function VocabularyReviewSetupModal({
     };
   }, [selectedSource, vocabularies.length, dueCount, sourceGroups, previewSet, isEnMode]);
 
+  const selectedSourceWords = useMemo(() => {
+    const now = Date.now();
+    if (selectedSourceInfo.isPreviewOnly && Array.isArray(previewSet?.cards)) {
+      return previewSet.cards;
+    }
+    if (selectedSourceInfo.isDueOnly) {
+      return vocabularies.filter(
+        (v) =>
+          v.masteryStatus !== 'mastered' ||
+          (v.nextReviewAt && new Date(v.nextReviewAt).getTime() <= now)
+      );
+    }
+    if (selectedSourceInfo.type === 'scenario') {
+      const targetId = String(selectedSourceInfo.scenarioId || '');
+      return vocabularies.filter((v) => {
+        const s1 = String(v.scenarioId?._id || v.scenarioId || '');
+        const s2 = String(v.sourceScenarioId?._id || v.sourceScenarioId || '');
+        const inArr =
+          Array.isArray(v.scenarioIds) &&
+          v.scenarioIds.some((sc) => String(sc?._id || sc || '') === targetId);
+        return s1 === targetId || s2 === targetId || inArr;
+      });
+    }
+    if (selectedSourceInfo.type === 'custom') {
+      const targetCol = String(selectedSourceInfo.collectionName || '').trim().toLowerCase();
+      return vocabularies.filter(
+        (v) => String(v.collectionName || '').trim().toLowerCase() === targetCol
+      );
+    }
+    if (selectedSourceInfo.type === 'preset') {
+      return vocabularies.filter((v) => v.sourceDataset === selectedSourceInfo.sourceDataset);
+    }
+    return vocabularies;
+  }, [selectedSourceInfo, vocabularies, previewSet]);
+
   if (!isOpen) return null;
 
   const modes = [
@@ -274,28 +312,18 @@ export default function VocabularyReviewSetupModal({
     }
   ];
 
+  const visibleModes = selectedSourceInfo.isRandom
+    ? modes.filter((m) => m.id !== 'ai_speaking')
+    : modes;
+
   const resolveSelectedWordsForSpeaking = (limitCount) => {
     const maxWords = Math.min(limitCount, 15);
-    const now = Date.now();
-    let pool = [];
+    let pool = selectedSourceInfo.isRandom
+      ? [...selectedSourceWords].sort(() => Math.random() - 0.5)
+      : selectedSourceWords;
 
-    if (selectedSourceInfo.isPreviewOnly && Array.isArray(previewSet?.cards)) {
-      pool = previewSet.cards;
-    } else if (selectedSourceInfo.isDueOnly) {
-      pool = vocabularies.filter((v) => !v.nextReviewAt || new Date(v.nextReviewAt).getTime() <= now);
-      if (pool.length === 0) pool = vocabularies;
-    } else if (selectedSourceInfo.type === 'scenario') {
-      pool = vocabularies.filter(
-        (v) => String(v.sourceScenarioId?._id || v.sourceScenarioId || '') === String(selectedSourceInfo.scenarioId)
-      );
-    } else if (selectedSourceInfo.type === 'custom') {
-      pool = vocabularies.filter(
-        (v) => String(v.collectionName || '').trim() === String(selectedSourceInfo.collectionName || '').trim()
-      );
-    } else if (selectedSourceInfo.type === 'preset') {
-      pool = vocabularies.filter((v) => v.sourceDataset === selectedSourceInfo.sourceDataset);
-    } else {
-      pool = [...vocabularies].sort(() => Math.random() - 0.5);
+    if (selectedSourceInfo.isDueOnly && pool.length === 0) {
+      pool = vocabularies;
     }
 
     if (pool.length === 0 && Array.isArray(previewSet?.cards) && previewSet.cards.length > 0) {
@@ -317,6 +345,7 @@ export default function VocabularyReviewSetupModal({
 
     // Chế độ Luyện nói: khởi tạo phiên Hội thoại AI truyền sẵn danh sách từ vựng mục tiêu
     if (modeId === 'ai_speaking') {
+      if (selectedSourceInfo.isRandom) return;
       const targetWords = resolveSelectedWordsForSpeaking(effectiveLimit);
       if (targetWords.length === 0) {
         setSpeakingError(text('Không tìm thấy từ vựng hợp lệ để luyện nói.', 'No valid vocabulary found for speaking.'));
@@ -440,16 +469,37 @@ export default function VocabularyReviewSetupModal({
                 >
                   {text('Bộ sưu tập / Nguồn từ vựng', 'Vocabulary Collection / Source')}
                 </label>
-                <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                  {text('Sẵn sàng:', 'Available:')} {selectedSourceInfo.count}{' '}
-                  {text('từ', 'words')}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                    {text('Sẵn sàng:', 'Available:')} {selectedSourceInfo.count}{' '}
+                    {text('từ', 'words')}
+                  </span>
+                  {selectedSourceWords.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowWordPreview((prev) => !prev)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[11px] font-bold text-gray-600 dark:text-gray-300 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400 transition cursor-pointer"
+                    >
+                      <span>{showWordPreview ? text('Ẩn', 'Hide') : text('Xem từ', 'View words')}</span>
+                      {showWordPreview ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
 
               <select
                 id="review-source-select"
                 value={selectedSource}
-                onChange={(e) => setSelectedSource(e.target.value)}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setSelectedSource(nextVal);
+                  setShowWordPreview(nextVal === 'due');
+                  setSpeakingError('');
+                }}
                 className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm font-semibold text-gray-900 dark:text-white outline-none focus:border-emerald-500"
               >
                 <option value="random">
@@ -466,16 +516,14 @@ export default function VocabularyReviewSetupModal({
                 </option>
 
                 {hasPreviewFallbackOption && previewSet && (
-                  <option value={previewSet.key}>
-                    {previewSet.title} ({previewSet.cards.length} {text('từ', 'words')})
-                  </option>
+                  <option value={previewSet.key}>{previewSet.title}</option>
                 )}
 
                 {sourceGroups.scenarioOptions.length > 0 && (
                   <optgroup label={text('Tình huống hội thoại AI', 'AI Conversation Scenarios')}>
                     {sourceGroups.scenarioOptions.map((opt) => (
                       <option key={opt.key} value={opt.key}>
-                        {opt.title} ({opt.count} {text('từ', 'words')})
+                        {opt.title}
                       </option>
                     ))}
                   </optgroup>
@@ -485,7 +533,7 @@ export default function VocabularyReviewSetupModal({
                   <optgroup label={text('Danh mục của tôi', 'My Categories')}>
                     {sourceGroups.customOptions.map((opt) => (
                       <option key={opt.key} value={opt.key}>
-                        {opt.title} ({opt.count} {text('từ', 'words')})
+                        {opt.title}
                       </option>
                     ))}
                   </optgroup>
@@ -495,12 +543,38 @@ export default function VocabularyReviewSetupModal({
                   <optgroup label={text('Bộ từ có sẵn đã lưu', 'Saved Word Lists')}>
                     {sourceGroups.presetOptions.map((opt) => (
                       <option key={opt.key} value={opt.key}>
-                        {opt.title} ({opt.count} {text('từ', 'words')})
+                        {opt.title}
                       </option>
                     ))}
                   </optgroup>
                 )}
               </select>
+
+              {showWordPreview && selectedSourceWords.length > 0 && (
+                <div className="mt-2 p-2.5 rounded-xl bg-white dark:bg-gray-800/90 border border-gray-200/80 dark:border-gray-700 max-h-28 overflow-y-auto">
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedSourceWords.map((item, idx) => {
+                      const wordText = item.word || item.wordOrPhrase || '';
+                      const meaningText = item.meaning || item.meaningVi || '';
+                      return (
+                        <span
+                          key={item._id || `${wordText}_${idx}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/60 text-[11px]"
+                        >
+                          <strong className="font-bold text-gray-900 dark:text-white">
+                            {wordText}
+                          </strong>
+                          {meaningText && (
+                            <span className="text-gray-500 dark:text-gray-400">
+                              · {meaningText}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -548,8 +622,8 @@ export default function VocabularyReviewSetupModal({
               </div>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {modes.map((m) => {
+            <div className={`grid grid-cols-2 ${visibleModes.length > 4 ? 'sm:grid-cols-3' : ''} gap-2.5`}>
+              {visibleModes.map((m) => {
                 const isSpeakingCard = m.id === 'ai_speaking';
                 return (
                   <button

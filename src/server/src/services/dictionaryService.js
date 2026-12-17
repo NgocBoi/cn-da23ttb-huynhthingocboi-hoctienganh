@@ -1,4 +1,5 @@
 import DictionaryCache from '../models/DictionaryCache.js';
+import MasterVocabulary from '../models/MasterVocabulary.js';
 import { loadVocabDatasets } from './presetVocabService.js';
 
 function findLocalDatasetFallback(cleanWord) {
@@ -143,6 +144,55 @@ async function fetchVietnameseGloss(cleanWord) {
   return '';
 }
 
+async function syncLookupToMasterVocabulary(cleanWord, payload) {
+  if (!cleanWord || !payload) return;
+  try {
+    const doc = await MasterVocabulary.findOne({ wordLower: cleanWord });
+    if (!doc || doc.isCuratedByAdmin) return;
+
+    let changed = false;
+    if (!doc.phonetic && payload.phonetic) {
+      doc.phonetic = payload.phonetic;
+      changed = true;
+    }
+    if (!doc.audioUrl && payload.audioUrl) {
+      doc.audioUrl = payload.audioUrl;
+      changed = true;
+    }
+    if (!doc.partOfSpeech && payload.partOfSpeech) {
+      doc.partOfSpeech = payload.partOfSpeech;
+      changed = true;
+    }
+    if (!doc.meaningVi && payload.meaningVi) {
+      doc.meaningVi = payload.meaningVi;
+      changed = true;
+    }
+    if (!doc.definitionEn && payload.definitions?.[0]?.definition) {
+      doc.definitionEn = payload.definitions[0].definition;
+      changed = true;
+    }
+    if (!doc.exampleEn) {
+      const exEn = payload.tatoebaExamples?.[0]?.en || payload.definitions?.[0]?.example || '';
+      if (exEn) {
+        doc.exampleEn = exEn;
+        changed = true;
+      }
+    }
+    if (!doc.exampleVi && payload.tatoebaExamples?.[0]?.vi) {
+      doc.exampleVi = payload.tatoebaExamples[0].vi;
+      changed = true;
+    }
+
+    if (changed) {
+      const hasEnMeta = Boolean(doc.phonetic || doc.definitionEn);
+      doc.metadataStatus = !hasEnMeta ? 'needs_en_meta' : doc.meaningVi ? 'complete' : 'needs_vi';
+      await doc.save();
+    }
+  } catch (err) {
+    console.warn('[MasterVocabulary] Lookup enrichment warning:', err.message);
+  }
+}
+
 export const lookupWordService = async (rawWord) => {
   const cleanWord = String(rawWord || '').trim().toLowerCase();
   if (!cleanWord) {
@@ -211,7 +261,7 @@ export const lookupWordService = async (rawWord) => {
     cached: false
   };
 
-  if (phonetic || audioUrl || meaningVi || definitions.length > 0 || tatoebaExamples.length > 0) {
+    if (phonetic || audioUrl || meaningVi || definitions.length > 0 || tatoebaExamples.length > 0) {
     try {
       await DictionaryCache.findOneAndUpdate(
         { word: cleanWord },
@@ -233,6 +283,7 @@ export const lookupWordService = async (rawWord) => {
     } catch (err) {
       console.warn('[DictionaryCache] Could not persist cache:', err.message);
     }
+    await syncLookupToMasterVocabulary(cleanWord, result);
   }
 
   return result;

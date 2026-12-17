@@ -891,35 +891,38 @@ export default function VocabularyReviewPage() {
                       type="button"
                       disabled={Boolean(quizFeedback)}
                       onClick={() => handleSelectQuizOption(opt)}
-                      className={`p-3.5 rounded-xl border text-left text-xs sm:text-sm font-bold transition cursor-pointer ${btnStyle}`}
+                      className={`p-3.5 rounded-xl border text-left text-xs sm:text-sm font-bold transition cursor-pointer flex items-center justify-between gap-2 ${btnStyle}`}
                     >
-                      {opt.meaning}
+                      <span>{opt.meaning}</span>
+                      {quizFeedback && opt.isCorrect ? (
+                        <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      ) : quizFeedback && isPicked && !opt.isCorrect ? (
+                        <XCircle className="w-4 h-4 sm:w-5 sm:h-5 text-rose-500 dark:text-rose-400 shrink-0" />
+                      ) : null}
                     </button>
                   );
                 })}
               </div>
 
               {quizFeedback && (
-                <div className="pt-3 border-t border-gray-100 dark:border-gray-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div
-                    className={`flex items-center gap-2 text-xs font-bold ${
-                      quizFeedback.isCorrect
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-rose-600 dark:text-rose-400'
-                    }`}
-                  >
-                    {quizFeedback.isCorrect ? (
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    ) : (
+                <div
+                  className={`pt-3 border-t border-gray-100 dark:border-gray-700/80 flex flex-col sm:flex-row sm:items-center gap-3 ${
+                    quizFeedback.isCorrect ? 'sm:justify-end' : 'justify-between'
+                  }`}
+                >
+                  {!quizFeedback.isCorrect && (
+                    <div className="flex items-center gap-2 text-xs font-bold text-rose-600 dark:text-rose-400">
                       <XCircle className="w-4 h-4 shrink-0" />
-                    )}
-                    <span>{quizFeedback.message}</span>
-                  </div>
+                      <span>{quizFeedback.message}</span>
+                    </div>
+                  )}
 
                   <button
                     type="button"
                     onClick={advanceNextCard}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                    className={`px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${
+                      quizFeedback.isCorrect ? 'ml-auto' : ''
+                    }`}
                   >
                     <span>
                       {currentIndex + 1 < cards.length

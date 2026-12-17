@@ -17,6 +17,11 @@ import {
   listPresetSetsService,
   getPresetSetDetailService
 } from '../services/presetVocabService.js';
+import {
+  listVocabTopicsService,
+  getTopicVocabDetailService,
+  getScenarioMasterVocabService
+} from '../services/masterVocabService.js';
 import { lookupWordService } from '../services/dictionaryService.js';
 
 export const getVocabularies = async (req, res, next) => {
@@ -198,6 +203,55 @@ export const getPresetSetDetail = async (req, res, next) => {
       search,
       letter
     });
+    res.status(200).json({
+      success: true,
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getVocabTopics = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const data = await listVocabTopicsService(userId);
+    res.status(200).json({
+      success: true,
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getVocabTopicDetail = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { category } = req.params;
+    const { page, limit, search, letter, cefr, scenarioSlug } = req.query;
+    const data = await getTopicVocabDetailService(userId, decodeURIComponent(category), {
+      page,
+      limit,
+      search,
+      letter,
+      cefr,
+      scenarioSlug
+    });
+    res.status(200).json({
+      success: true,
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getScenarioMasterVocab = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { slugOrId } = req.params;
+    const data = await getScenarioMasterVocabService(userId, decodeURIComponent(slugOrId));
     res.status(200).json({
       success: true,
       data
