@@ -530,7 +530,7 @@ export default function VocabularyReviewSetupModal({
                 )}
 
                 {sourceGroups.customOptions.length > 0 && (
-                  <optgroup label={text('Danh mục của tôi', 'My Categories')}>
+                  <optgroup label={text('Thư mục của tôi', 'My Folders')}>
                     {sourceGroups.customOptions.map((opt) => (
                       <option key={opt.key} value={opt.key}>
                         {opt.title}

@@ -53,6 +53,7 @@ export default function AdminUsersPage() {
   const [lockReason, setLockReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState('');
+  const [failedAvatarIds, setFailedAvatarIds] = useState(() => new Set());
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -232,9 +233,24 @@ export default function AdminUsersPage() {
                     >
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white font-bold text-xs shrink-0">
-                            {item.fullName?.charAt(0)?.toUpperCase() || 'U'}
-                          </div>
+                          {item.avatarUrl && !failedAvatarIds.has(item._id) ? (
+                            <img
+                              src={item.avatarUrl}
+                              alt={item.fullName || 'Avatar'}
+                              onError={() =>
+                                setFailedAvatarIds((prev) => {
+                                  const next = new Set(prev);
+                                  next.add(item._id);
+                                  return next;
+                                })
+                              }
+                              className="w-9 h-9 rounded-full object-cover border border-gray-200 dark:border-gray-700 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white font-bold text-xs shrink-0">
+                              {item.fullName?.charAt(0)?.toUpperCase() || 'U'}
+                            </div>
+                          )}
                           <div className="min-w-0">
                             <Link
                               to={`/admin/users/${item._id}`}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Mic,
   Volume2,
@@ -6,7 +6,8 @@ import {
   ArrowLeft,
   Square,
   Bookmark,
-  Check
+  Check,
+  RotateCw
 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { getScenarioJourneyContent, getScenarioCoverImage } from '../../utils/journeyContent';
@@ -20,17 +21,6 @@ const cleanSpeechText = (str = '') =>
     .replace(/[.,/#!$%^&*;:{}=\-_'~()?']/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-
-function ChickQuestionIcon() {
-  return (
-    <div className="relative shrink-0 w-10 h-10 flex items-center justify-center">
-      <ChickAvatarIcon className="w-10 h-10" />
-      <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center shadow-xs">
-        ?
-      </span>
-    </div>
-  );
-}
 
 /**
  * ============================================================================
@@ -195,6 +185,10 @@ export function VocabularyStageView({
   const [practicedWords, setPracticedWords] = useState(new Set());
   const [pronounceFeedback, setPronounceFeedback] = useState(null);
   const [imgError, setImgError] = useState(false);
+  const [isFlipped, setIsFlipped] = useState(false);
+
+  const ttsRef = useRef(tts);
+  ttsRef.current = tts;
 
   const currentCard = vocabularies[currentIdx] || vocabularies[0];
 
@@ -203,6 +197,7 @@ export function VocabularyStageView({
     if (!currentCard?.word) return;
     setImgError(false);
     setPronounceFeedback(null);
+    setIsFlipped(false);
     stt?.cancelListening?.();
     stt?.resetTranscript?.();
 
@@ -215,6 +210,25 @@ export function VocabularyStageView({
       });
       return next;
     });
+  }, [currentIdx, currentCard?.word]);
+
+  // Tự động phát âm thanh word mỗi khi chuyển sang thẻ từ vựng mới
+  useEffect(() => {
+    if (!currentCard?.word) return undefined;
+    const wordToSpeak = currentCard.word;
+    const timer = setTimeout(() => {
+      ttsRef.current?.cancel?.();
+      ttsRef.current?.speak?.({
+        id: `flash_auto_${currentIdx}_${wordToSpeak}`,
+        text: wordToSpeak,
+        speakRate: 0.9
+      });
+    }, 180);
+
+    return () => {
+      clearTimeout(timer);
+      ttsRef.current?.cancel?.();
+    };
   }, [currentIdx, currentCard?.word]);
 
   // Đánh giá giọng đọc khi người dùng luyện phát âm từ vựng trên thẻ
@@ -261,6 +275,7 @@ export function VocabularyStageView({
     if (stt.isListening) {
       stt.stopListening();
     } else {
+      tts?.cancel?.();
       setPronounceFeedback(null);
       stt.resetTranscript?.();
       stt.startListening();
@@ -269,6 +284,7 @@ export function VocabularyStageView({
 
   const handlePrev = () => {
     if (currentIdx > 0) {
+      setIsFlipped(false);
       setCurrentIdx((prev) => prev - 1);
     }
   };
@@ -276,6 +292,7 @@ export function VocabularyStageView({
   const handleNext = () => {
     stt?.cancelListening?.();
     if (currentIdx + 1 < vocabularies.length) {
+      setIsFlipped(false);
       setCurrentIdx((prev) => prev + 1);
     } else {
       onCompleteVocabStage?.({
@@ -286,6 +303,9 @@ export function VocabularyStageView({
   };
 
   if (!currentCard) return null;
+
+  const prevCard = currentIdx > 0 ? vocabularies[currentIdx - 1] : null;
+  const nextCard = currentIdx + 1 < vocabularies.length ? vocabularies[currentIdx + 1] : null;
 
   const currentWordLower = String(currentCard.word || '').trim().toLowerCase();
   const currentVocabEntry = vocabStatusMap?.[currentWordLower] || null;
@@ -314,156 +334,326 @@ export function VocabularyStageView({
         </div>
       </div>
 
-      {/* LEARNING FLASHCARD (HỌC TỪNG TỪ MỘT) */}
-      <div className="max-w-md mx-auto rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
-        {/* 1. Hình ảnh minh họa */}
-        <div className="relative h-32 sm:h-36 w-full bg-gray-100 dark:bg-gray-900 overflow-hidden">
-          <img
-            src={imgError ? fallbackCover : currentCard.imageUrl}
-            alt={currentCard.word}
-            onError={() => setImgError(true)}
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
-
-          {/* Badge Loại từ + Trạng thái Sổ từ/SRS + Nút Lưu từ */}
-          <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="px-2.5 py-0.5 rounded-full bg-white/90 dark:bg-gray-900/90 backdrop-blur-sm text-[11px] font-bold text-gray-800 dark:text-gray-100 shadow-xs">
-                {currentCard.partOfSpeech}
-              </span>
-              {currentMasteryStatus === 'mastered' && (
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-600/95 text-white text-[11px] font-bold shadow-xs">
-                  ✓ {text('Đã thuộc', 'Mastered')}
+      {/* LEARNING FLASHCARD 3D (MẶT TRƯỚC / MẶT SAU) + THẺ TRƯỚC/SAU LẤP LÓ 2 BÊN */}
+      <div className="relative w-full max-w-3xl mx-auto py-2 flex items-center justify-center">
+        {/* Thẻ trước lấp ló bên trái */}
+        {prevCard && (
+          <button
+            type="button"
+            onClick={handlePrev}
+            title={text(`Quay lại: ${prevCard.word}`, `Previous: ${prevCard.word}`)}
+            aria-label={text(`Thẻ trước: ${prevCard.word}`, `Previous card: ${prevCard.word}`)}
+            className="hidden md:flex flex-col justify-between absolute left-2 lg:left-4 z-0 w-[300px] lg:w-[340px] h-[340px] rounded-2xl bg-white/90 dark:bg-gray-800/80 border border-slate-200/80 dark:border-gray-700/80 shadow-md overflow-hidden opacity-55 blur-[1.2px] hover:opacity-80 hover:blur-[0.3px] transition-all duration-300 cursor-pointer text-left select-none"
+            style={{
+              transform: 'perspective(1100px) rotateY(14deg) scale(0.86)',
+              transformOrigin: 'left center'
+            }}
+          >
+            <div className="relative h-36 w-full bg-gray-100 dark:bg-gray-900 overflow-hidden shrink-0">
+              <img
+                src={prevCard.imageUrl || fallbackCover}
+                alt={prevCard.word}
+                className="w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent" />
+              {prevCard.partOfSpeech && (
+                <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-white/90 dark:bg-gray-900/90 text-[10px] font-bold text-gray-700 dark:text-gray-200">
+                  {prevCard.partOfSpeech}
                 </span>
               )}
-              {currentMasteryStatus === 'learning' && (
-                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/95 text-white text-[11px] font-bold shadow-xs">
-                  {text('Đang ôn', 'Learning')}
+            </div>
+            <div className="flex-1 flex flex-col items-center justify-center p-4 text-center space-y-1">
+              <p className="text-xl font-extrabold text-gray-800 dark:text-gray-100 truncate max-w-full">
+                {prevCard.word}
+              </p>
+              {prevCard.phonetic && (
+                <p className="text-xs font-mono text-gray-500 dark:text-gray-400">
+                  {prevCard.phonetic}
+                </p>
+              )}
+            </div>
+            <div className="px-4 py-2 border-t border-gray-100 dark:border-gray-700/60 text-center text-[11px] font-medium text-gray-400">
+              ← {text('Từ trước', 'Previous')}
+            </div>
+          </button>
+        )}
+
+        {/* Thẻ tiếp theo lấp ló bên phải */}
+        {nextCard && (
+          <button
+            type="button"
+            onClick={handleNext}
+            title={text(`Tiếp theo: ${nextCard.word}`, `Next: ${nextCard.word}`)}
+            aria-label={text(`Thẻ tiếp theo: ${nextCard.word}`, `Next card: ${nextCard.word}`)}
+            className="hidden md:flex flex-col justify-between absolute right-2 lg:right-4 z-0 w-[300px] lg:w-[340px] h-[340px] rounded-2xl bg-white/90 dark:bg-gray-800/80 border border-slate-200/80 dark:border-gray-700/80 shadow-md overflow-hidden opacity-55 blur-[1.2px] hover:opacity-80 hover:blur-[0.3px] transition-all duration-300 cursor-pointer text-left select-none"
+            style={{
+              transform: 'perspective(1100px) rotateY(-14deg) scale(0.86)',
+              transformOrigin: 'right center'
+            }}
+          >
+            <div className="relative h-36 w-full bg-gray-100 dark:bg-gray-900 overflow-hidden shrink-0">
+              <img
+                src={nextCard.imageUrl || fallbackCover}
+                alt={nextCard.word}
+                className="w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent" />
+              {nextCard.partOfSpeech && (
+                <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-white/90 dark:bg-gray-900/90 text-[10px] font-bold text-gray-700 dark:text-gray-200">
+                  {nextCard.partOfSpeech}
                 </span>
               )}
             </div>
-
-            {onSaveVocab && (
-              <button
-                type="button"
-                onClick={() =>
-                  onSaveVocab({
-                    word: currentCard.word,
-                    phonetic: currentCard.phonetic,
-                    meaning: currentCard.meaning,
-                    exampleSentence: currentCard.example
-                  })
-                }
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold backdrop-blur-sm transition flex items-center gap-1 shadow-xs cursor-pointer ${
-                  isSaved
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-white/90 dark:bg-gray-900/90 text-gray-800 dark:text-gray-100 hover:bg-white'
-                }`}
-              >
-                {isSaved ? <Check className="w-3 h-3" /> : <Bookmark className="w-3 h-3" />}
-                <span>{isSaved ? text('Đã lưu', 'Saved') : text('Lưu từ', 'Save')}</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Nội dung chính của thẻ Flashcard */}
-        <div className="p-3.5 sm:p-4 space-y-3">
-          {/* 2. Từ tiếng Anh + 3. Phát âm + 5. Phiên âm IPA + 6. Nghĩa tiếng Việt */}
-          <div className="text-center space-y-1">
-            <div className="flex items-center justify-center gap-2 flex-wrap">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-gray-900 dark:text-white tracking-tight">
-                {currentCard.word}
-              </h2>
-              <button
-                type="button"
-                onClick={() =>
-                  tts?.speak({ id: `flash_v_${currentIdx}`, text: currentCard.word, speakRate: 0.9 })
-                }
-                className="w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center transition cursor-pointer"
-                title={text('Nghe phát âm', 'Listen pronunciation')}
-              >
-                <Volume2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {currentCard.phonetic && (
-              <p className="text-xs font-mono text-gray-500 dark:text-gray-400">
-                {currentCard.phonetic}
+            <div className="flex-1 flex flex-col items-center justify-center p-4 text-center space-y-1">
+              <p className="text-xl font-extrabold text-gray-800 dark:text-gray-100 truncate max-w-full">
+                {nextCard.word}
               </p>
-            )}
-
-            <p className="text-sm sm:text-base font-bold text-emerald-600 dark:text-emerald-400">
-              {currentCard.meaning}
-            </p>
-          </div>
-
-          {/* 7. Ví dụ tiếng Anh & 8. Dịch nghĩa tiếng Việt */}
-          <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200/80 dark:border-gray-700/80 space-y-1">
-            <div className="flex items-start justify-between gap-2">
-              <p className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white leading-snug">
-                "{currentCard.example}"
-              </p>
-              <button
-                type="button"
-                onClick={() =>
-                  tts?.speak({
-                    id: `flash_ex_${currentIdx}`,
-                    text: currentCard.example,
-                    speakRate: 0.92
-                  })
-                }
-                className="p-1.5 rounded-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:text-emerald-600 transition shrink-0 cursor-pointer"
-                title={text('Nghe câu ví dụ', 'Listen to example')}
-              >
-                <Volume2 className="w-3.5 h-3.5" />
-              </button>
+              {nextCard.phonetic && (
+                <p className="text-xs font-mono text-gray-500 dark:text-gray-400">
+                  {nextCard.phonetic}
+                </p>
+              )}
             </div>
-            <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">
-              {currentCard.exampleTranslation}
-            </p>
-          </div>
+            <div className="px-4 py-2 border-t border-gray-100 dark:border-gray-700/60 text-center text-[11px] font-medium text-gray-400">
+              {text('Từ tiếp theo', 'Next')} →
+            </div>
+          </button>
+        )}
 
-          {/* Luyện phát âm từ vựng ngay trên thẻ */}
-          <div className="pt-2 border-t border-gray-100 dark:border-gray-700/70 flex flex-col items-center space-y-1.5">
-            <button
-              type="button"
-              onClick={handleToggleMic}
-              title={
-                stt?.isListening
-                  ? text('Đang nghe... Nhấn để dừng', 'Listening... Tap to stop')
-                  : isPracticed
-                  ? text('Đã đọc đúng • Nhấn để đọc lại', 'Recognized • Tap to practice again')
-                  : text('Luyện đọc từ này', 'Practice speaking word')
-              }
-              aria-label={
-                stt?.isListening
-                  ? text('Dừng thu âm', 'Stop recording')
-                  : text('Luyện đọc từ này', 'Practice speaking word')
-              }
-              className={`w-10 h-10 rounded-full transition flex items-center justify-center cursor-pointer shadow-sm ${
-                stt?.isListening
-                  ? 'bg-rose-600 text-white ring-4 ring-rose-300/60 animate-pulse'
-                  : isPracticed
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-gray-900 hover:bg-black dark:bg-white dark:hover:bg-gray-100 text-white dark:text-gray-900'
+        {/* THẺ CHÍNH Ở GIỮA */}
+        <div
+          className="relative z-20 w-full max-w-md mx-auto cursor-pointer select-none"
+          style={{ perspective: '1200px' }}
+          onClick={() => setIsFlipped((prev) => !prev)}
+        >
+          <div
+            key={currentIdx}
+            className="relative grid w-full transition-transform duration-500 ease-out"
+            style={{
+              transformStyle: 'preserve-3d',
+              transform: isFlipped ? 'rotateY(180deg)' : 'rotateY(0deg)'
+            }}
+          >
+            {/* MẶT TRƯỚC: Ảnh minh họa + Từ tiếng Anh + Phát âm + IPA */}
+            <div
+              className={`col-start-1 row-start-1 flex flex-col justify-between min-h-[370px] rounded-2xl bg-white dark:bg-gray-800 border border-slate-200/90 dark:border-gray-700 shadow-lg shadow-slate-900/[0.06] overflow-hidden ${
+                isFlipped ? 'pointer-events-none' : ''
               }`}
+              style={{
+                backfaceVisibility: 'hidden',
+                WebkitBackfaceVisibility: 'hidden'
+              }}
             >
-              {stt?.isListening ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-4 h-4" />}
-            </button>
+              {/* 1. Hình ảnh minh họa */}
+              <div className="relative h-40 sm:h-44 w-full bg-gray-100 dark:bg-gray-900 overflow-hidden shrink-0">
+                <img
+                  src={imgError ? fallbackCover : currentCard.imageUrl}
+                  alt={currentCard.word}
+                  onError={() => setImgError(true)}
+                  className="w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
 
-            {pronounceFeedback && (
-              <p
-                className={`text-xs font-semibold text-center ${
-                  pronounceFeedback.type === 'success'
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-amber-600 dark:text-amber-400'
-                }`}
-              >
-                {pronounceFeedback.message}
-              </p>
-            )}
+                {/* Badge Loại từ + Trạng thái Sổ từ/SRS + Nút Lưu từ */}
+                <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="px-2.5 py-0.5 rounded-full bg-white/90 dark:bg-gray-900/90 backdrop-blur-sm text-[11px] font-bold text-gray-800 dark:text-gray-100 shadow-xs">
+                      {currentCard.partOfSpeech}
+                    </span>
+                    {currentMasteryStatus === 'mastered' && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-600/95 text-white text-[11px] font-bold shadow-xs">
+                        ✓ {text('Đã thuộc', 'Mastered')}
+                      </span>
+                    )}
+                    {currentMasteryStatus === 'learning' && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-500/95 text-white text-[11px] font-bold shadow-xs">
+                        {text('Đang ôn', 'Learning')}
+                      </span>
+                    )}
+                  </div>
+
+                  {onSaveVocab && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSaveVocab({
+                          word: currentCard.word,
+                          phonetic: currentCard.phonetic,
+                          meaning: currentCard.meaning,
+                          exampleSentence: currentCard.example
+                        });
+                      }}
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold backdrop-blur-sm transition flex items-center gap-1 shadow-xs cursor-pointer ${
+                        isSaved
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white/90 dark:bg-gray-900/90 text-gray-800 dark:text-gray-100 hover:bg-white'
+                      }`}
+                    >
+                      {isSaved ? <Check className="w-3 h-3" /> : <Bookmark className="w-3 h-3" />}
+                      <span>{isSaved ? text('Đã lưu', 'Saved') : text('Lưu từ', 'Save')}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Từ tiếng Anh + Loa phát âm + Phiên âm IPA */}
+              <div className="flex-1 flex flex-col items-center justify-center p-5 text-center space-y-2">
+                <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                  <h2 className="text-2xl sm:text-3xl font-extrabold text-gray-900 dark:text-white tracking-tight">
+                    {currentCard.word}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      tts?.speak({ id: `flash_v_${currentIdx}`, text: currentCard.word, speakRate: 0.9 });
+                    }}
+                    className="w-9 h-9 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center transition cursor-pointer"
+                    title={text('Nghe phát âm', 'Listen pronunciation')}
+                  >
+                    <Volume2 className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {currentCard.phonetic && (
+                  <p className="text-sm font-mono text-gray-500 dark:text-gray-400">
+                    {currentCard.phonetic}
+                  </p>
+                )}
+              </div>
+
+            </div>
+
+            {/* MẶT SAU: Nghĩa tiếng Việt + Câu ví dụ + Luyện đọc Mic */}
+            <div
+              className={`col-start-1 row-start-1 flex flex-col justify-between min-h-[370px] rounded-2xl bg-white dark:bg-gray-800 border border-slate-200/90 dark:border-gray-700 shadow-lg shadow-slate-900/[0.06] overflow-hidden p-4 sm:p-5 ${
+                !isFlipped ? 'pointer-events-none' : ''
+              }`}
+              style={{
+                backfaceVisibility: 'hidden',
+                WebkitBackfaceVisibility: 'hidden',
+                transform: 'rotateY(180deg)'
+              }}
+            >
+              {/* Header gọn: Loại từ + Từ vựng + Loa + Nút Lưu từ */}
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-gray-100 dark:border-gray-700/70">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-[11px] font-bold text-gray-700 dark:text-gray-200 shrink-0">
+                    {currentCard.partOfSpeech}
+                  </span>
+              
+                </div>
+
+                {onSaveVocab && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSaveVocab({
+                        word: currentCard.word,
+                        phonetic: currentCard.phonetic,
+                        meaning: currentCard.meaning,
+                        exampleSentence: currentCard.example
+                      });
+                    }}
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${
+                      isSaved
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200'
+                    }`}
+                  >
+                    {isSaved ? <Check className="w-3 h-3" /> : <Bookmark className="w-3 h-3" />}
+                    <span>{isSaved ? text('Đã lưu', 'Saved') : text('Lưu từ', 'Save')}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Nghĩa tiếng Việt & Ví dụ */}
+              <div className="flex-1 flex flex-col justify-center space-y-3 py-3">
+                <div className="text-center space-y-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                    {text('Nghĩa tiếng Việt', 'Meaning')}
+                  </p>
+                  <p className="text-lg sm:text-xl font-bold text-emerald-600 dark:text-emerald-400">
+                    {currentCard.meaning}
+                  </p>
+                </div>
+
+                {/* Ví dụ tiếng Anh & Dịch nghĩa tiếng Việt */}
+                <div className="p-3 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200/80 dark:border-gray-700/80 space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white leading-snug">
+                      "{currentCard.example}"
+                    </p>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        tts?.speak({
+                          id: `flash_ex_${currentIdx}`,
+                          text: currentCard.example,
+                          speakRate: 0.92
+                        });
+                      }}
+                      className="p-1.5 rounded-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:text-emerald-600 transition shrink-0 cursor-pointer"
+                      title={text('Nghe câu ví dụ', 'Listen to example')}
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">
+                    {currentCard.exampleTranslation}
+                  </p>
+                </div>
+              </div>
+
+              {/* Luyện phát âm & gợi ý lật lại mặt trước */}
+              <div className="pt-2.5 border-t border-gray-100 dark:border-gray-700/70 flex flex-col items-center space-y-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleMic();
+                  }}
+                  title={
+                    stt?.isListening
+                      ? text('Đang nghe... Nhấn để dừng', 'Listening... Tap to stop')
+                      : isPracticed
+                      ? text('Đã đọc đúng • Nhấn để đọc lại', 'Recognized • Tap to practice again')
+                      : text('Luyện đọc từ này', 'Practice speaking word')
+                  }
+                  aria-label={
+                    stt?.isListening
+                      ? text('Dừng thu âm', 'Stop recording')
+                      : text('Luyện đọc từ này', 'Practice speaking word')
+                  }
+                  className={`w-10 h-10 rounded-full transition flex items-center justify-center cursor-pointer shadow-sm ${
+                    stt?.isListening
+                      ? 'bg-rose-600 text-white ring-4 ring-rose-300/60 animate-pulse'
+                      : isPracticed
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-gray-900 hover:bg-black dark:bg-white dark:hover:bg-gray-100 text-white dark:text-gray-900'
+                  }`}
+                >
+                  {stt?.isListening ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-4 h-4" />}
+                </button>
+
+                {pronounceFeedback && (
+                  <p
+                    className={`text-xs font-semibold text-center ${
+                      pronounceFeedback.type === 'success'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {pronounceFeedback.message}
+                  </p>
+                )}
+
+               
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -486,7 +676,10 @@ export function VocabularyStageView({
             <button
               key={idx}
               type="button"
-              onClick={() => setCurrentIdx(idx)}
+              onClick={() => {
+                setIsFlipped(false);
+                setCurrentIdx(idx);
+              }}
               className={`h-2 rounded-full transition-all cursor-pointer ${
                 idx === currentIdx
                   ? 'w-5 bg-emerald-600'
@@ -507,7 +700,7 @@ export function VocabularyStageView({
           <span>
             {currentIdx + 1 < vocabularies.length
               ? text('Từ tiếp theo', 'Next word')
-              : text('Học mẫu câu', 'Learn patterns')}
+              : text('Tiếp tục', 'Continue')} 
           </span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
@@ -574,12 +767,15 @@ export function SentencePatternsStageView({
   const checkPracticeAttempt = (spokenRaw) => {
     if (!spokenRaw || !currentPattern) return;
     const spoken = cleanSpeechText(spokenRaw);
-    const candidates = currentPattern.applyTarget
-      ? [currentPattern.applyTarget]
-      : [
+    const candidates = Array.from(
+      new Set(
+        [
+          currentPattern.applyTarget,
           currentPattern.sentence,
           ...(currentPattern.examples || []).map((ex) => ex.en)
-        ].filter(Boolean);
+        ].filter(Boolean)
+      )
+    );
 
     const isMatched = candidates.some((cand) => {
       const targetWords = cleanSpeechText(cand)
@@ -635,10 +831,15 @@ export function SentencePatternsStageView({
 
   if (!currentPattern) return null;
 
+  const hintSentence = currentPattern.applyTarget || currentPattern.sentence;
+  const situationText = isEnMode
+    ? currentPattern.situationEn || currentPattern.applyPromptEn || currentPattern.situation
+    : currentPattern.situation || currentPattern.applyPrompt;
+
   return (
     <div className="space-y-3 animate-fadeIn">
-      {/* Header tiến độ mẫu câu */}
-      <div className="flex items-center justify-between gap-2 text-xs px-1 max-w-xl mx-auto">
+      {/* Header tiến độ mẫu câu (width bằng thanh tiến độ phía trên) */}
+      <div className="w-full flex items-center justify-between gap-2 text-xs px-1">
         <span className="font-bold text-gray-500 dark:text-gray-400">
           {text(`Mẫu câu ${currentIdx + 1} / ${patterns.length}`, `Pattern ${currentIdx + 1} / ${patterns.length}`)}
         </span>
@@ -655,29 +856,24 @@ export function SentencePatternsStageView({
         </button>
       </div>
 
-      {/* Thẻ Học Mẫu Câu theo 4 bước: Tình huống -> Câu giao tiếp -> Hiểu cách sử dụng -> Thử áp dụng */}
-      <div className="max-w-xl mx-auto rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-sm p-4 sm:p-5 space-y-4">
-        {/* 1. Tình huống (Con gà với dấu hỏi) */}
-        <div className="flex items-start gap-3">
-          <ChickQuestionIcon />
-          <p className="text-xs sm:text-sm text-gray-700 dark:text-gray-200 leading-relaxed pt-0.5">
-            {isEnMode
-              ? currentPattern.situationEn || currentPattern.situation
-              : currentPattern.situation}
-          </p>
-        </div>
-
-        {/* 2. Câu giao tiếp (Câu mẫu + Nghĩa nếu Vi mode + Nút Nghe) */}
-        <div className="pt-3 border-t border-gray-100 dark:border-gray-700/80 flex items-start justify-between gap-3">
-          <div className="space-y-0.5 min-w-0">
-            <h2 className="text-base sm:text-lg font-extrabold text-gray-900 dark:text-white leading-snug">
-              {currentPattern.sentence}
-            </h2>
-            {!isEnMode && currentPattern.translation && (
-              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                {currentPattern.translation}
-              </p>
-            )}
+      {/* Thẻ Học Mẫu Câu (width bằng thanh tiến độ, chia 3 phần rõ ràng) */}
+      <div className="w-full rounded-2xl bg-white dark:bg-gray-800 border border-slate-200/90 dark:border-gray-700 shadow-sm p-5 sm:p-6 space-y-4">
+        {/* NỘI DUNG 1: Nhân vật - Câu mẫu - Nghĩa tiếng Việt (nhạt hơn) - Nghe */}
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-100/80 dark:border-amber-900/40 flex items-center justify-center shrink-0">
+              <ChickAvatarIcon className="w-11 h-11" />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <h2 className="text-lg sm:text-xl font-extrabold text-gray-900 dark:text-white leading-snug">
+                {currentPattern.sentence}
+              </h2>
+              {!isEnMode && currentPattern.translation && (
+                <p className="text-xs sm:text-sm font-normal text-gray-500 dark:text-gray-400">
+                  {currentPattern.translation}
+                </p>
+              )}
+            </div>
           </div>
 
           <button
@@ -689,15 +885,26 @@ export function SentencePatternsStageView({
                 speakRate: 0.9
               })
             }
-            className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-bold hover:bg-emerald-100 transition flex items-center gap-1 shrink-0 cursor-pointer"
+            className="px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-bold hover:bg-emerald-100 transition flex items-center gap-1.5 shrink-0 cursor-pointer"
           >
             <Volume2 className="w-3.5 h-3.5" />
             <span>{text('Nghe', 'Listen')}</span>
           </button>
         </div>
 
-        {/* 3. Hiểu cách sử dụng (Giải thích + Từ có thể thay thế + Ví dụ thay đổi) */}
-        <div className="pt-3 border-t border-gray-100 dark:border-gray-700/80 space-y-2 text-xs sm:text-sm">
+        {/* NỘI DUNG 2: Cấu trúc câu - Giải thích - Từ thay thế */}
+        <div className="pt-4 border-t border-slate-100 dark:border-gray-700/80 space-y-2.5 text-xs sm:text-sm">
+          {currentPattern.structure && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-gray-900 dark:text-white">
+                {text('Cấu trúc câu:', 'Structure:')}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-gray-900/80 border border-slate-200/80 dark:border-gray-700 font-mono text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                {currentPattern.structure}
+              </span>
+            </div>
+          )}
+
           <p className="text-gray-700 dark:text-gray-200 leading-relaxed">
             <span className="font-bold text-gray-900 dark:text-white">
               {text('Giải thích:', 'Explanation:')}{' '}
@@ -710,8 +917,8 @@ export function SentencePatternsStageView({
           {Array.isArray(currentPattern.replaceableWords) &&
             currentPattern.replaceableWords.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="font-bold text-gray-700 dark:text-gray-300 mr-0.5">
-                  {text('Có thể thay thế bằng:', 'Can replace with:')}
+                <span className="font-bold text-gray-900 dark:text-white mr-0.5">
+                  {text('Từ thay thế:', 'Replaceable words:')}
                 </span>
                 {currentPattern.replaceableWords.map((word, wIdx) => (
                   <button
@@ -725,39 +932,26 @@ export function SentencePatternsStageView({
                       })
                     }
                     title={text('Nhấn để nghe phát âm', 'Tap to listen')}
-                    className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition cursor-pointer"
+                    className="px-2.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition cursor-pointer"
                   >
                     {word}
                   </button>
                 ))}
               </div>
             )}
-
-          {(currentPattern.swapGuide || currentPattern.swapGuideEn) && (
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              <span className="font-semibold text-gray-600 dark:text-gray-300">
-                {text('Ví dụ thay đổi:', 'Example swap:')}{' '}
-              </span>
-              {isEnMode
-                ? currentPattern.swapGuideEn || currentPattern.swapGuide
-                : currentPattern.swapGuide}
-            </p>
-          )}
         </div>
 
-        {/* 4. Thử áp dụng (Đề bài + Gợi ý + Micro luyện nói) */}
-        <div className="pt-3 border-t border-gray-100 dark:border-gray-700/80 space-y-2.5">
-          <div className="flex items-start justify-between gap-2">
+        {/* NỘI DUNG 3: Tình huống + Micro luyện nói */}
+        <div className="rounded-xl bg-slate-50/90 dark:bg-gray-900/50 border border-slate-200/70 dark:border-gray-700/70 p-4 space-y-3">
+          <div className="flex items-start justify-between gap-3">
             <p className="text-xs sm:text-sm text-gray-800 dark:text-gray-100 leading-relaxed">
               <span className="font-extrabold text-emerald-700 dark:text-emerald-400">
-                {text('Thử áp dụng:', 'Try applying:')}{' '}
+                {text('Tình huống:', 'Situation:')}{' '}
               </span>
-              {isEnMode
-                ? currentPattern.applyPromptEn || currentPattern.applyPrompt
-                : currentPattern.applyPrompt}
+              {situationText}
             </p>
 
-            {currentPattern.applyTarget && (
+            {hintSentence && (
               <button
                 type="button"
                 onClick={() => setShowApplyHint((prev) => !prev)}
@@ -770,20 +964,20 @@ export function SentencePatternsStageView({
             )}
           </div>
 
-          {showApplyHint && currentPattern.applyTarget && (
+          {showApplyHint && hintSentence && (
             <p className="text-xs text-gray-600 dark:text-gray-300">
               <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                 {text('Gợi ý:', 'Hint:')}{' '}
               </span>
               <span className="font-bold text-gray-900 dark:text-white">
-                {currentPattern.applyTarget}
+                {hintSentence}
               </span>
               <button
                 type="button"
                 onClick={() =>
                   tts?.speak({
                     id: `pat_hint_${currentIdx}`,
-                    text: currentPattern.applyTarget,
+                    text: hintSentence,
                     speakRate: 0.9
                   })
                 }
@@ -812,6 +1006,7 @@ export function SentencePatternsStageView({
                 if (stt.isListening) {
                   stt.stopListening();
                 } else {
+                  tts?.cancel?.();
                   setPracticeFeedback(null);
                   stt.resetTranscript?.();
                   stt.startListening();
@@ -820,12 +1015,12 @@ export function SentencePatternsStageView({
               title={
                 stt?.isListening
                   ? text('Đang ghi âm... Nhấn dừng', 'Recording... Tap to stop')
-                  : text('Nhấn micro để thử áp dụng câu', 'Tap mic to try speaking')
+                  : text('Nhấn micro để thử nói theo tình huống', 'Tap mic to practice the situation')
               }
               aria-label={
                 stt?.isListening
                   ? text('Dừng ghi âm', 'Stop recording')
-                  : text('Nhấn micro để thử áp dụng câu', 'Tap mic to try speaking')
+                  : text('Nhấn micro để thử nói theo tình huống', 'Tap mic to practice the situation')
               }
               className={`w-10 h-10 rounded-full transition flex items-center justify-center cursor-pointer shadow-sm ${
                 stt?.isListening
@@ -851,8 +1046,8 @@ export function SentencePatternsStageView({
         </div>
       </div>
 
-      {/* Điều hướng mẫu câu */}
-      <div className="max-w-xl mx-auto flex items-center justify-between gap-3 pt-0.5">
+      {/* Điều hướng mẫu câu (width bằng thanh tiến độ) */}
+      <div className="w-full flex items-center justify-between gap-3 pt-0.5">
         <button
           type="button"
           onClick={handlePrev}
@@ -887,8 +1082,8 @@ export function SentencePatternsStageView({
         >
           <span>
             {currentIdx + 1 < patterns.length
-              ? text('Mẫu tiếp theo', 'Next pattern')
-              : text('Bắt đầu Hội thoại AI', 'Start AI Conversation')}
+              ? text('Tiếp theo', 'Next')
+              : text('Bắt đầu', 'Start')}
           </span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>

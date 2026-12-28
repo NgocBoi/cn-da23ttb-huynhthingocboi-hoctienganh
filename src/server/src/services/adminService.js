@@ -437,12 +437,13 @@ export const getAdminDashboard = async (rangeKey = '30d') => {
     }
   }
 
-  // Phiên hội thoại bắt đầu & hoàn thành theo ngày và kỳ
+  // Phiên hội thoại bắt đầu, hoàn thành & chưa hoàn thành theo ngày và kỳ
   let startedCurrent = 0;
   let startedPrevious = 0;
   let completedCurrent = 0;
   let completedPrevious = 0;
   const dailyCompletedSessionsMap = new Map();
+  const dailyIncompleteSessionsMap = new Map();
 
   for (const s of sessionsInWindow) {
     if (s.startedAt >= currentStart && s.startedAt <= currentEnd) {
@@ -464,6 +465,14 @@ export const getAdminDashboard = async (rangeKey = '30d') => {
         completedCurrent += 1;
       } else if (doneAt >= previousStart && doneAt <= previousEnd) {
         completedPrevious += 1;
+      }
+    } else if (s.startedAt) {
+      const startDateStr = toVietnamDateString(s.startedAt);
+      if (startDateStr) {
+        dailyIncompleteSessionsMap.set(
+          startDateStr,
+          (dailyIncompleteSessionsMap.get(startDateStr) || 0) + 1
+        );
       }
     }
   }
@@ -516,6 +525,7 @@ export const getAdminDashboard = async (rangeKey = '30d') => {
     const newCount = dailyNewUsersMap.get(dateStr) || 0;
     const prevNewCount = prevDateStr ? (dailyNewUsersMap.get(prevDateStr) || 0) : 0;
     const completedSessionsCount = dailyCompletedSessionsMap.get(dateStr) || 0;
+    const incompleteSessionsCount = dailyIncompleteSessionsMap.get(dateStr) || 0;
     const gamesCount = dailyGamesMap.get(dateStr) || 0;
     const [, mm, dd] = dateStr.split('-');
 
@@ -527,6 +537,7 @@ export const getAdminDashboard = async (rangeKey = '30d') => {
       newUsers: newCount,
       previousNewUsers: prevNewCount,
       completedSessions: completedSessionsCount,
+      incompleteSessions: incompleteSessionsCount,
       gamesPlayed: gamesCount,
       totalActivities: completedSessionsCount + gamesCount
     };

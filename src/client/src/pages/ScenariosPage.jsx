@@ -28,7 +28,7 @@ import {
   saveScenarioProgress
 } from '../utils/learningProgressStorage';
 
-const ITEMS_PER_PAGE = 6; // Số kịch bản trên mỗi trang
+const ITEMS_PER_PAGE = 8; // Số kịch bản trên mỗi trang (2 hàng x 4 cột)
 
 export default function ScenariosPage() {
   const { user } = useAuth();
@@ -438,8 +438,8 @@ export default function ScenariosPage() {
       {/* 3. NỘI DUNG HIỂN THỊ */}
       {activeTab !== 'history' ? (
         <>
-          {/* LƯỚI THẺ TÌNH HUỐNG (3 CỘT, PHÂN TRANG) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {/* LƯỚI THẺ TÌNH HUỐNG (4 CỘT, PHÂN TRANG 8 THẺ) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {paginatedScenarios.map((scenario) => (
               <ScenarioCard
                 key={scenario._id || scenario.slug}
@@ -477,21 +477,12 @@ export default function ScenariosPage() {
               <div className="text-xs text-gray-500 dark:text-gray-400">
                 {isEnMode ? (
                   <>
-                    Showing{' '}
-                    <strong className="text-gray-800 dark:text-gray-200">
-                      {(currentPage - 1) * ITEMS_PER_PAGE + 1} -{' '}
-                      {Math.min(currentPage * ITEMS_PER_PAGE, filteredScenarios.length)}
-                    </strong>{' '}
-                    of <strong className="text-gray-800 dark:text-gray-200">{filteredScenarios.length}</strong> scenarios
+                    Total {' '}
+                    <strong className="text-gray-800 dark:text-gray-200">{filteredScenarios.length}</strong> scenarios
                   </>
                 ) : (
                   <>
-                    Hiển thị{' '}
-                    <strong className="text-gray-800 dark:text-gray-200">
-                      {(currentPage - 1) * ITEMS_PER_PAGE + 1} -{' '}
-                      {Math.min(currentPage * ITEMS_PER_PAGE, filteredScenarios.length)}
-                    </strong>{' '}
-                    trên tổng số{' '}
+                    Tổng số {' '}
                     <strong className="text-gray-800 dark:text-gray-200">{filteredScenarios.length}</strong> tình huống
                   </>
                 )}

@@ -80,8 +80,37 @@ export const getVocabTopicDetailApi = async (category, params = {}) => {
   return response.data;
 };
 
-export const getScenarioMasterVocabApi = async (slugOrId) => {
-  const response = await api.get(`/vocabularies/scenarios/${encodeURIComponent(slugOrId)}/words`);
+export const getScenarioMasterVocabApi = async (slugOrId, params = {}) => {
+  const response = await api.get(`/vocabularies/scenarios/${encodeURIComponent(slugOrId)}/words`, {
+    params
+  });
+  return response.data;
+};
+
+export const getFoundationStagesApi = async () => {
+  const response = await api.get('/vocabularies/stages');
+  return response.data;
+};
+
+export const getFoundationStageDetailApi = async (cefr, stageNumber) => {
+  const response = await api.get(
+    `/vocabularies/stages/${encodeURIComponent(cefr)}/${stageNumber}`
+  );
+  return response.data;
+};
+
+export const getMispronouncedWordsApi = async () => {
+  const response = await api.get('/vocabularies/mispronounced');
+  return response.data;
+};
+
+export const assessVocabPronunciationApi = async (audioBlob, word) => {
+  const formData = new FormData();
+  formData.append('audio', audioBlob, 'vocab_pron.wav');
+  formData.append('word', word);
+  const response = await api.post('/vocabularies/assess-pronunciation', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  });
   return response.data;
 };
 

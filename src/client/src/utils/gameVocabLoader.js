@@ -105,21 +105,88 @@ function prioritizeBySrs(vocabs) {
   return [...shuffleList(priority), ...shuffleList(mastered)];
 }
 
-function isSuitableSentence(sentence) {
+function isSuitableSentence(sentence, maxTokens = 6) {
   const clean = String(sentence || '').trim();
   if (!clean || /[—–:]/.test(clean)) return false;
   const tokens = clean.split(/\s+/).filter(Boolean);
-  return tokens.length >= 4 && tokens.length <= 6;
+  return tokens.length >= 4 && tokens.length <= maxTokens;
 }
 
 export async function loadGameWordsWithFallback({
   gameType = 'word_match',
   source = 'personal',
-  count
+  count,
+  customItems = null
 } = {}) {
   const defaultCount = gameType === 'word_match' ? 6 : gameType === 'sentence_bridge' ? 5 : 20;
   const targetCount = count || defaultCount;
   const minRequired = gameType === 'sentence_bridge' ? 5 : gameType === 'word_match' ? 6 : 8;
+
+  if (Array.isArray(customItems) && customItems.length > 0) {
+    if (gameType === 'sentence_bridge') {
+      const seen = new Set();
+      const out = [];
+      for (const item of shuffleList(customItems)) {
+        if (out.length >= targetCount) break;
+        const sent = String(item?.exampleSentence || '').trim();
+        if (!isSuitableSentence(sent, 10)) continue;
+        const k = sent.toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push({
+          id: String(item.id || item._id || `ci_s_${out.length + 1}`),
+          keyword: String(item.word || '').trim(),
+          meaningVi: String(item.meaning || '').trim(),
+          sentence: sent,
+          translationVi: String(item.exampleTranslation || '').trim(),
+          audioUrl: String(item.audioUrl || '').trim()
+        });
+      }
+      const hadCustomSentences = out.length > 0;
+      if (out.length < minRequired) {
+        for (const fs of shuffleList(FALLBACK_SENTENCES)) {
+          if (out.length >= minRequired) break;
+          const k = fs.sentence.trim().toLowerCase();
+          if (seen.has(k)) continue;
+          seen.add(k);
+          out.push(fs);
+        }
+      }
+      return { items: out.slice(0, targetCount), usedOfflineFallback: !hadCustomSentences };
+    }
+
+    const seen = new Set();
+    const out = [];
+    for (const item of shuffleList(customItems)) {
+      if (out.length >= targetCount) break;
+      const cleanW = String(item?.word || '').trim();
+      const cleanM = String(item?.meaning || '').trim();
+      if (!cleanW || !cleanM) continue;
+      const key = cleanW.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        id: String(item.id || item._id || `ci_w_${out.length + 1}`),
+        word: cleanW,
+        meaning: cleanM,
+        phonetic: item.phonetic || '',
+        audioUrl: item.audioUrl || '',
+        exampleSentence: item.exampleSentence || '',
+        exampleTranslation: item.exampleTranslation || ''
+      });
+    }
+    const hadCustomWords = out.length > 0;
+    if (out.length < minRequired) {
+      for (const fw of shuffleList(FALLBACK_WORDS)) {
+        if (out.length >= minRequired) break;
+        const key = fw.word.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(fw);
+      }
+    }
+    return { items: out.slice(0, targetCount), usedOfflineFallback: !hadCustomWords };
+  }
 
   try {
     const res = await getGameWordsApi({ gameType, source, count: targetCount });

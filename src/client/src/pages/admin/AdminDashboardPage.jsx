@@ -30,6 +30,12 @@ const CHART_MODES = [
     label: 'Hội thoại hoàn thành',
     subtitle: 'Số phiên hội thoại AI được học viên hoàn thành theo từng ngày',
     color: '#d97706'
+  },
+  {
+    key: 'incompleteSessions',
+    label: 'Chưa hoàn thành',
+    subtitle: 'Số phiên hội thoại bắt đầu nhưng chưa hoàn thành theo từng ngày',
+    color: '#f97316'
   }
 ];
 
@@ -202,6 +208,11 @@ function PracticeFrequencyChart({ series = [], mode }) {
             <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
               Hội thoại: {hoveredPoint.item.completedSessions || 0} • Trò chơi:{' '}
               {hoveredPoint.item.gamesPlayed || 0}
+            </p>
+          )}
+          {mode === 'incompleteSessions' && (
+            <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+              Hoàn thành cùng ngày: {hoveredPoint.item.completedSessions || 0}
             </p>
           )}
         </div>
@@ -399,7 +410,9 @@ export default function AdminDashboardPage() {
                         onClick={() => setChartMode(m.key)}
                         className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                           chartMode === m.key
-                            ? 'bg-emerald-600 text-white shadow-xs'
+                            ? m.key === 'incompleteSessions'
+                              ? 'bg-orange-500 text-white shadow-xs'
+                              : 'bg-emerald-600 text-white shadow-xs'
                             : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
                         }`}
                       >

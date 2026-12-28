@@ -5,7 +5,6 @@ import {
   Volume2,
   Plus,
   Check,
-  Play,
   Trash2,
   Search,
   X,
@@ -15,7 +14,11 @@ import {
   ChevronUp,
   Loader2,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Mic,
+  Gamepad2,
+  Layers,
+  BookOpen
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -31,10 +34,12 @@ import {
   getPresetVocabSetDetailApi,
   getVocabTopicDetailApi,
   getScenarioMasterVocabApi,
+  getFoundationStageDetailApi,
+  getMispronouncedWordsApi,
   lookupDictionaryWordApi
 } from '../services/vocabularyService';
 import { DEFAULT_SCENARIOS } from '../utils/defaultScenarios';
-import { getScenarioJourneyContent, getScenarioCoverImage } from '../utils/journeyContent';
+import { getScenarioJourneyContent } from '../utils/journeyContent';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
 import VocabularyReviewSetupModal from '../components/vocabulary/VocabularyReviewSetupModal';
 
@@ -60,18 +65,6 @@ function HighlightedPattern({ structure = '' }) {
   );
 }
 
-const formatObjective = (obj, isEn) => {
-  if (!obj) return '';
-  if (typeof obj === 'object') {
-    return isEn ? obj.en || obj.text || '' : obj.vi || obj.text || obj.en || '';
-  }
-  const match = String(obj).match(/^(.*?)\s*\((.*?)\)\s*$/);
-  if (match) {
-    return isEn ? match[1].trim() : match[2].trim() || match[1].trim();
-  }
-  return String(obj);
-};
-
 export default function VocabularySetDetailPage() {
   const { setKey = '' } = useParams();
   const navigate = useNavigate();
@@ -82,6 +75,7 @@ export default function VocabularySetDetailPage() {
   const text = (vi, en) => (isEnMode ? en : vi);
   const tts = useSpeechSynthesis({ defaultRate: 0.92 });
   const activeAudioRef = useRef(null);
+  const actionMenuRef = useRef(null);
 
   const decodedKey = decodeURIComponent(setKey);
   const passedScenario = location.state?.scenario || null;
@@ -92,12 +86,25 @@ export default function VocabularySetDetailPage() {
   const [vocabDueCount, setVocabDueCount] = useState(0);
   const [customCategories, setCustomCategories] = useState([]);
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
+  const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [savingAll, setSavingAll] = useState(false);
   const [showFloatingBack, setShowFloatingBack] = useState(false);
 
-  // Preset detail states (Oxford 3000 / Oxford 5000 / NGSL)
+  // Stage (20 từ CEFR) & Mispronounced states
+  const [stageMeta, setStageMeta] = useState(null);
+  const [stageWords, setStageWords] = useState([]);
+  const [mispronouncedWords, setMispronouncedWords] = useState([]);
+  const [mispronouncedStats, setMispronouncedStats] = useState({ totalCount: 0, avgScore: null });
+
+  // Accordion Từ vựng mở rộng cùng chủ đề (mặc định thu gọn)
+  const [isExtendedOpen, setIsExtendedOpen] = useState(false);
+  const [extendedViLoaded, setExtendedViLoaded] = useState(false);
+  const [loadingExtendedVi, setLoadingExtendedVi] = useState(false);
+  const [scenarioExtendedWords, setScenarioExtendedWords] = useState([]);
+
+  // Legacy Preset / Topic detail states (tương thích ngược URL cũ)
   const [presetMeta, setPresetMeta] = useState(null);
   const [presetWords, setPresetWords] = useState([]);
   const [presetPagination, setPresetPagination] = useState({
@@ -114,9 +121,8 @@ export default function VocabularySetDetailPage() {
   const [lookupLoadingWord, setLookupLoadingWord] = useState('');
   const [saveTargetWord, setSaveTargetWord] = useState(null);
   const [saveTargetCategory, setSaveTargetCategory] = useState('');
-  const [scenarioExtendedWords, setScenarioExtendedWords] = useState([]);
 
-  // Modal Thêm / Sửa từ cho danh mục cá nhân
+  // Modal Thêm / Sửa từ cho thư mục cá nhân
   const [isWordModalOpen, setIsWordModalOpen] = useState(false);
   const [editingWordDoc, setEditingWordDoc] = useState(null);
   const [addingWord, setAddingWord] = useState(false);
@@ -135,12 +141,23 @@ export default function VocabularySetDetailPage() {
     audioUrl: ''
   });
 
-  // Modal Sửa danh mục
+  // Modal Sửa thư mục
   const [isEditCatOpen, setIsEditCatOpen] = useState(false);
   const [catForm, setCatForm] = useState({ name: '', description: '' });
   const [savingCat, setSavingCat] = useState(false);
 
   const parsedKey = useMemo(() => {
+    if (decodedKey.startsWith('stage:')) {
+      const parts = decodedKey.split(':');
+      return {
+        type: 'stage',
+        cefr: (parts[1] || 'A1').toUpperCase(),
+        stageNumber: Math.max(1, Number.parseInt(parts[2] || '1', 10) || 1)
+      };
+    }
+    if (decodedKey === 'mispronounced') {
+      return { type: 'mispronounced', name: 'mispronounced' };
+    }
     if (decodedKey.startsWith('preset:')) {
       return { type: 'preset', slug: decodedKey.slice('preset:'.length) };
     }
@@ -199,6 +216,23 @@ export default function VocabularySetDetailPage() {
   }, []);
 
   useEffect(() => {
+    const handleOutside = (e) => {
+      if (actionMenuRef.current && !actionMenuRef.current.contains(e.target)) {
+        setIsActionMenuOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setIsActionMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, []);
+
+  useEffect(() => {
     if (parsedKey.type !== 'preset' && parsedKey.type !== 'topic') return;
     const timer = setTimeout(() => {
       setDebouncedPresetSearch(searchTerm.trim());
@@ -239,6 +273,39 @@ export default function VocabularySetDetailPage() {
           presetRes?.data?.pagination || { page: 1, limit: 30, total: 0, totalPages: 1 }
         );
         setCustomCategories(catRes?.data || []);
+        setUserVocabs(vocabRes?.data?.vocabularies || []);
+        setVocabCollections(vocabRes?.data?.collections || []);
+        setVocabDueCount(vocabRes?.data?.stats?.dueToday || 0);
+        return;
+      }
+
+      if (parsedKey.type === 'stage') {
+        const [stageRes, catRes, vocabRes] = await Promise.all([
+          getFoundationStageDetailApi(parsedKey.cefr, parsedKey.stageNumber).catch(() => null),
+          getVocabCategoriesApi().catch(() => null),
+          getVocabulariesApi().catch(() => null)
+        ]);
+        setStageMeta(stageRes?.data?.stage || null);
+        setStageWords(stageRes?.data?.words || []);
+        setCustomCategories(catRes?.data || vocabRes?.data?.customCategories || []);
+        setUserVocabs(vocabRes?.data?.vocabularies || []);
+        setVocabCollections(vocabRes?.data?.collections || []);
+        setVocabDueCount(vocabRes?.data?.stats?.dueToday || 0);
+        return;
+      }
+
+      if (parsedKey.type === 'mispronounced') {
+        const [mispronRes, catRes, vocabRes] = await Promise.all([
+          getMispronouncedWordsApi().catch(() => null),
+          getVocabCategoriesApi().catch(() => null),
+          getVocabulariesApi().catch(() => null)
+        ]);
+        setMispronouncedWords(mispronRes?.data?.words || []);
+        setMispronouncedStats({
+          totalCount: mispronRes?.data?.totalCount || 0,
+          avgScore: mispronRes?.data?.avgScore ?? null
+        });
+        setCustomCategories(catRes?.data || vocabRes?.data?.customCategories || []);
         setUserVocabs(vocabRes?.data?.vocabularies || []);
         setVocabCollections(vocabRes?.data?.collections || []);
         setVocabDueCount(vocabRes?.data?.stats?.dueToday || 0);
@@ -293,8 +360,30 @@ export default function VocabularySetDetailPage() {
   useEffect(() => {
     setExpandedLookupMap({});
     setSaveTargetWord(null);
+    setIsActionMenuOpen(false);
+    setIsExtendedOpen(false);
+    setExtendedViLoaded(false);
     loadDetail();
   }, [decodedKey, presetPage, presetLetter, presetCefr, debouncedPresetSearch]);
+
+  const handleToggleExtendedAccordion = async () => {
+    const nextOpen = !isExtendedOpen;
+    setIsExtendedOpen(nextOpen);
+    if (nextOpen && !extendedViLoaded && parsedKey.type === 'scenario' && !loadingExtendedVi) {
+      setLoadingExtendedVi(true);
+      try {
+        const res = await getScenarioMasterVocabApi(parsedKey.id, { enrichVi: 1 });
+        if (Array.isArray(res?.data?.extendedWords)) {
+          setScenarioExtendedWords(res.data.extendedWords);
+        }
+        setExtendedViLoaded(true);
+      } catch {
+        // Keep current list on fallback
+      } finally {
+        setLoadingExtendedVi(false);
+      }
+    }
+  };
 
   const savedByWordMap = useMemo(() => {
     const map = new Map();
@@ -313,8 +402,79 @@ export default function VocabularySetDetailPage() {
     );
   }, [parsedKey, customCategories]);
 
-  // Tổng hợp thông tin bộ từ cho scenario / custom / ai
+  // Tổng hợp dữ liệu chuẩn hóa cho: scenario / stage / custom / ai / mispronounced
   const detailData = useMemo(() => {
+    if (parsedKey.type === 'stage') {
+      const words = (stageWords || []).map((w) => {
+        const savedDoc = w.savedDoc || savedByWordMap.get(String(w.word || '').trim().toLowerCase()) || null;
+        return {
+          word: w.word,
+          phonetic: savedDoc?.phonetic || w.phonetic || '',
+          partOfSpeech: savedDoc?.partOfSpeech || w.pos || '',
+          meaning: savedDoc?.meaning || w.meaningVi || w.word,
+          cefr: w.cefr || stageMeta?.cefr || parsedKey.cefr,
+          example: savedDoc?.exampleSentence || w.example || '',
+          exampleTranslation: savedDoc?.exampleTranslation || w.exampleTranslation || '',
+          audioUrl: savedDoc?.audioUrl || w.audioUrl || '',
+          savedDoc
+        };
+      });
+
+      return {
+        title: stageMeta
+          ? isEnMode
+            ? stageMeta.titleEn
+            : stageMeta.titleVi
+          : `${parsedKey.cefr} · ${text(`Chặng ${parsedKey.stageNumber}`, `Stage ${parsedKey.stageNumber}`)}`,
+        subtitle: stageMeta
+          ? isEnMode
+            ? stageMeta.levelTitleEn
+            : stageMeta.levelTitleVi
+          : parsedKey.cefr,
+        description: stageMeta
+          ? isEnMode
+            ? stageMeta.descriptionEn
+            : stageMeta.descriptionVi
+          : '',
+        categoryLabel: text('Lộ trình nền tảng', 'Foundation Path'),
+        cefrLevel: stageMeta?.cefr || parsedKey.cefr,
+        patterns: [],
+        words
+      };
+    }
+
+    if (parsedKey.type === 'mispronounced') {
+      const words = (mispronouncedWords || []).map((w) => {
+        const savedDoc = w.savedDoc || savedByWordMap.get(String(w.word || '').trim().toLowerCase()) || null;
+        return {
+          word: w.word,
+          phonetic: savedDoc?.phonetic || w.phonetic || '',
+          partOfSpeech: savedDoc?.partOfSpeech || w.pos || '',
+          meaning: savedDoc?.meaning || w.meaningVi || w.word,
+          cefr: w.cefr || '',
+          example: savedDoc?.exampleSentence || w.example || w.spokenSentence || '',
+          exampleTranslation: savedDoc?.exampleTranslation || w.exampleTranslation || '',
+          audioUrl: savedDoc?.audioUrl || w.audioUrl || '',
+          accuracyScore: w.accuracyScore,
+          occurrences: w.occurrences,
+          savedDoc
+        };
+      });
+
+      return {
+        title: text('Từ phát âm chưa chuẩn', 'Mispronounced Words'),
+        subtitle: text('Luyện phát âm', 'Pronunciation Focus'),
+        description: text(
+          'Tổng hợp những từ bạn phát âm dưới 75 điểm khi nói chuyện cùng AI để nghe mẫu và chấm điểm lại.',
+          'Words scored under 75 in your AI speaking sessions so you can listen and re-score with Azure.'
+        ),
+        categoryLabel: text('Thư mục hệ thống', 'System Folder'),
+        cefrLevel: '',
+        patterns: [],
+        words
+      };
+    }
+
     if (parsedKey.type === 'scenario') {
       const journey = scenario
         ? getScenarioJourneyContent(scenario)
@@ -339,7 +499,7 @@ export default function VocabularySetDetailPage() {
           phonetic: savedDoc?.phonetic || w.phonetic || '',
           partOfSpeech: savedDoc?.partOfSpeech || w.partOfSpeech || '',
           meaning: savedDoc?.meaning || w.meaning || '',
-          description: savedDoc?.description || '',
+          cefr: scenario?.cefrLevel || '',
           example: savedDoc?.exampleSentence || w.example || '',
           exampleTranslation: savedDoc?.exampleTranslation || w.exampleTranslation || '',
           audioUrl: savedDoc?.audioUrl || '',
@@ -355,7 +515,7 @@ export default function VocabularySetDetailPage() {
             phonetic: v.phonetic || '',
             partOfSpeech: v.partOfSpeech || '',
             meaning: v.meaning || '',
-            description: v.description || '',
+            cefr: v.cefrLevel || scenario?.cefrLevel || '',
             example: v.exampleSentence || '',
             exampleTranslation: v.exampleTranslation || '',
             audioUrl: v.audioUrl || '',
@@ -365,27 +525,21 @@ export default function VocabularySetDetailPage() {
       });
 
       const words = Array.from(mergedMap.values());
-      const objectives = (scenario?.objectives || [])
-        .map((obj) => formatObjective(obj, isEnMode))
-        .filter(Boolean);
 
       return {
         title: scenario
           ? isEnMode
             ? scenario.title
             : scenario.titleVi || scenario.title
-          : text('Chi tiết bộ từ', 'Vocabulary Set'),
+          : text('Chi tiết bài học', 'Lesson Vocabulary'),
         subtitle: scenario?.title || '',
         description: scenario
           ? isEnMode
             ? scenario.contextDescription || scenario.contextDescriptionVi || ''
             : scenario.contextDescriptionVi || scenario.contextDescription || ''
           : '',
-        categoryLabel:
-          scenario?.category === 'Daily Life' ? 'Life' : scenario?.category || '',
+        categoryLabel: scenario?.category || '',
         cefrLevel: scenario?.cefrLevel || 'A1',
-        imageUrl: scenario ? getScenarioCoverImage(scenario) : '',
-        objectives,
         patterns: journey.patterns || [],
         words
       };
@@ -398,12 +552,10 @@ export default function VocabularySetDetailPage() {
       );
       return {
         title: customCategoryMeta?.name || parsedKey.name,
-        subtitle: text('Danh mục của tôi', 'My Category'),
+        subtitle: text('Thư mục cá nhân', 'Personal Folder'),
         description: customCategoryMeta?.description || '',
-        categoryLabel: text('Danh mục của tôi', 'My Category'),
+        categoryLabel: text('Thư mục cá nhân', 'Personal Folder'),
         cefrLevel: '',
-        imageUrl: '',
-        objectives: [],
         patterns: [],
         words: matchingWords.map((v) => ({
           word: v.word,
@@ -411,6 +563,7 @@ export default function VocabularySetDetailPage() {
           partOfSpeech: v.partOfSpeech || '',
           meaning: v.meaning || '',
           description: v.description || '',
+          cefr: v.cefrLevel || '',
           example: v.exampleSentence || '',
           exampleTranslation: v.exampleTranslation || '',
           audioUrl: v.audioUrl || '',
@@ -419,39 +572,48 @@ export default function VocabularySetDetailPage() {
       };
     }
 
-    // ai-saved
+    // ai-saved (khớp logic với Tab 1 Sổ từ của tôi)
     const aiWords = userVocabs.filter(
       (v) =>
-        !v.scenarioId &&
-        (!Array.isArray(v.scenarioIds) || v.scenarioIds.length === 0) &&
-        (!v.collectionName || !v.collectionName.trim()) &&
-        v.sourceType !== 'preset'
+        v.sourceType === 'scenario' ||
+        Boolean(v.scenarioId) ||
+        (Array.isArray(v.scenarioIds) && v.scenarioIds.length > 0) ||
+        (Array.isArray(v.contexts) && v.contexts.length > 0) ||
+        (!v.collectionName?.trim() && v.sourceType !== 'preset')
     );
     return {
-      title: text('Từ vựng từ hội thoại AI', 'Saved from AI Conversations'),
-      subtitle: text('Từ hội thoại AI', 'AI Chat'),
+      title: text('Từ lưu từ hội thoại AI', 'Saved from AI Chats'),
+      subtitle: text('Thư mục hệ thống', 'System Folder'),
       description: text(
-        'Tổng hợp những từ vựng bạn đã lưu trong quá trình trò chuyện nhập vai cùng AI.',
-        'Vocabulary saved directly while practicing conversations with AI.'
+        'Tổng hợp những từ vựng bạn đã lưu và thực hành trong các buổi trò chuyện cùng AI.',
+        'Vocabulary saved and practiced during conversations with AI.'
       ),
       categoryLabel: text('Hội thoại AI', 'AI Chat'),
       cefrLevel: '',
-      imageUrl: '',
-      objectives: [],
       patterns: [],
       words: aiWords.map((v) => ({
         word: v.word,
         phonetic: v.phonetic || '',
         partOfSpeech: v.partOfSpeech || '',
         meaning: v.meaning || '',
-        description: v.description || '',
+        cefr: v.cefrLevel || '',
         example: v.exampleSentence || '',
         exampleTranslation: v.exampleTranslation || '',
         audioUrl: v.audioUrl || '',
         savedDoc: v
       }))
     };
-  }, [parsedKey, scenario, userVocabs, savedByWordMap, customCategoryMeta, isEnMode]);
+  }, [
+    parsedKey,
+    stageWords,
+    stageMeta,
+    mispronouncedWords,
+    scenario,
+    userVocabs,
+    savedByWordMap,
+    customCategoryMeta,
+    isEnMode
+  ]);
 
   const filteredWords = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -476,7 +638,6 @@ export default function VocabularySetDetailPage() {
       return (
         lower.includes(q) ||
         w.meaningVi?.toLowerCase().includes(q) ||
-        w.definition?.toLowerCase().includes(q) ||
         w.example?.toLowerCase().includes(q)
       );
     });
@@ -486,37 +647,90 @@ export default function VocabularySetDetailPage() {
   const masteredCount = detailData.words.filter(
     (w) => w.savedDoc?.masteryStatus === 'mastered'
   ).length;
-  const allSavedInScenario =
+  const allSavedInDeck =
     detailData.words.length > 0 && savedWordsCount === detailData.words.length;
 
-  const handleSaveWholeSet = async () => {
+  const handleGoBack = () => {
+    if (location.state?.fromTab) {
+      navigate('/vocabularies', {
+        state: {
+          tab: location.state.fromTab,
+          topicCategory: location.state.fromTopic || null,
+          cefrLevel: location.state.fromCefr || null
+        }
+      });
+      return;
+    }
+    if (parsedKey.type === 'stage') {
+      navigate('/vocabularies', { state: { tab: 'explore', cefrLevel: parsedKey.cefr } });
+      return;
+    }
+    if (parsedKey.type === 'scenario') {
+      navigate('/vocabularies', {
+        state: { tab: 'explore', topicCategory: scenario?.category || null }
+      });
+      return;
+    }
+    if (parsedKey.type === 'preset' || parsedKey.type === 'topic') {
+      navigate('/vocabularies', { state: { tab: 'explore' } });
+      return;
+    }
+    navigate('/vocabularies', { state: { tab: 'notebook' } });
+  };
+
+  const handleSaveAllWords = async () => {
     if (savingAll || detailData.words.length === 0) return;
     setSavingAll(true);
     const isMongoId = scenario?._id && /^[0-9a-fA-F]{24}$/.test(String(scenario._id));
 
     try {
-      const payload = {
-        items: detailData.words.map((w) => ({
+      const itemsToSave = detailData.words
+        .filter((w) => !w.savedDoc)
+        .map((w) => ({
           word: w.word,
-          phonetic: w.phonetic,
-          partOfSpeech: w.partOfSpeech,
-          meaning: w.meaning,
-          description: w.description || '',
-          exampleSentence: w.example,
+          phonetic: w.phonetic || '',
+          partOfSpeech: w.partOfSpeech || '',
+          meaning: w.meaning || w.word,
+          exampleSentence: w.example || '',
           exampleTranslation: w.exampleTranslation || '',
-          sourceType: 'scenario'
-        })),
+          audioUrl: w.audioUrl || '',
+          cefrLevel: w.cefr || detailData.cefrLevel || '',
+          sourceType: parsedKey.type === 'scenario' ? 'scenario' : parsedKey.type === 'stage' ? 'preset' : 'custom'
+        }));
+
+      if (itemsToSave.length === 0) {
+        setSavingAll(false);
+        return;
+      }
+
+      const payload = {
+        items: itemsToSave,
         scenarioId: parsedKey.type === 'scenario' && isMongoId ? scenario._id : null,
-        collectionName: isMongoId ? '' : detailData.title,
-        sourceType: 'scenario'
+        collectionName:
+          parsedKey.type === 'scenario' && !isMongoId
+            ? detailData.title
+            : parsedKey.type === 'mispronounced'
+            ? ''
+            : '',
+        sourceType:
+          parsedKey.type === 'scenario'
+            ? 'scenario'
+            : parsedKey.type === 'stage'
+            ? 'preset'
+            : 'custom',
+        sourceDataset:
+          parsedKey.type === 'stage'
+            ? `stage-${parsedKey.cefr.toLowerCase()}-${parsedKey.stageNumber}`
+            : ''
       };
+
       const res = await bulkCreateVocabulariesApi(payload);
       if (res?.xpAdded > 0 && updateUser && user) {
         updateUser({ xp: (user.xp || 0) + res.xpAdded });
       }
       await loadDetail();
     } catch (err) {
-      console.warn('Không thể lưu bộ từ:', err.message);
+      console.warn('Không thể lưu toàn bộ từ:', err.message);
     } finally {
       setSavingAll(false);
     }
@@ -527,15 +741,25 @@ export default function VocabularySetDetailPage() {
     try {
       const res = await createVocabularyApi({
         word: item.word,
-        phonetic: item.phonetic,
-        partOfSpeech: item.partOfSpeech,
-        meaning: item.meaning,
-        description: item.description || '',
-        exampleSentence: item.example,
+        phonetic: item.phonetic || '',
+        partOfSpeech: item.partOfSpeech || '',
+        meaning: item.meaning || item.meaningVi || item.word,
+        exampleSentence: item.example || '',
         exampleTranslation: item.exampleTranslation || '',
+        audioUrl: item.audioUrl || '',
         scenarioId: parsedKey.type === 'scenario' && isMongoId ? scenario._id : null,
         collectionName: parsedKey.type === 'custom' ? parsedKey.name : '',
-        sourceType: parsedKey.type === 'scenario' ? 'scenario' : 'custom'
+        sourceType:
+          parsedKey.type === 'scenario'
+            ? 'scenario'
+            : parsedKey.type === 'stage'
+            ? 'preset'
+            : 'custom',
+        sourceDataset:
+          parsedKey.type === 'stage'
+            ? `stage-${parsedKey.cefr.toLowerCase()}-${parsedKey.stageNumber}`
+            : '',
+        cefrLevel: item.cefr || detailData.cefrLevel || ''
       });
       if (res?.xpAdded > 0 && updateUser && user) {
         updateUser({ xp: (user.xp || 0) + res.xpAdded });
@@ -546,7 +770,6 @@ export default function VocabularySetDetailPage() {
     }
   };
 
-  // Preset: tra cứu từ điển chi tiết + phát âm MP3
   const handleTogglePresetDetail = async (word) => {
     const lower = word.toLowerCase();
     if (expandedLookupMap[lower]) {
@@ -582,7 +805,6 @@ export default function VocabularySetDetailPage() {
       return;
     }
 
-    // Play TTS immediately while also optionally warming lookup? Actually if no audioUrl yet, fetch once quickly
     try {
       const res = await lookupDictionaryWordApi(item.word);
       const fetched = res?.data;
@@ -603,13 +825,12 @@ export default function VocabularySetDetailPage() {
         const res = await lookupDictionaryWordApi(item.word);
         enriched = res?.data || null;
       } catch {
-        // Fallback to local Oxford/NGSL info
+        // Fallback
       }
     }
 
     const topEx = enriched?.tatoebaExamples?.[0];
-    const meaningToSave =
-      item.meaningVi || enriched?.meaningVi || item.definition || enriched?.definitions?.[0]?.definition || item.word;
+    const meaningToSave = item.meaningVi || enriched?.meaningVi || item.word;
 
     try {
       const res = await createVocabularyApi({
@@ -617,12 +838,11 @@ export default function VocabularySetDetailPage() {
         phonetic: item.phonetic || enriched?.phonetic || '',
         partOfSpeech: item.pos || enriched?.partOfSpeech || '',
         meaning: meaningToSave,
-        description: item.definition || enriched?.definitions?.[0]?.definition || '',
-        exampleSentence: item.example || topEx?.en || enriched?.definitions?.[0]?.example || '',
+        exampleSentence: item.example || topEx?.en || '',
         exampleTranslation: item.exampleTranslation || topEx?.vi || '',
         audioUrl: item.audioUrl || enriched?.audioUrl || '',
         collectionName: customCatName.trim(),
-        sourceType: parsedKey.type === 'topic' ? 'preset' : 'preset',
+        sourceType: 'preset',
         sourceDataset: parsedKey.type === 'preset' ? parsedKey.slug : '',
         cefrLevel: item.cefr || ''
       });
@@ -646,17 +866,12 @@ export default function VocabularySetDetailPage() {
         const res = await lookupDictionaryWordApi(item.word);
         enriched = res?.data || null;
       } catch {
-        // Fallback to local Oxford/NGSL info
+        // Fallback
       }
     }
 
     const topEx = enriched?.tatoebaExamples?.[0];
-    const meaningToSave =
-      item.meaningVi ||
-      enriched?.meaningVi ||
-      item.definition ||
-      enriched?.definitions?.[0]?.definition ||
-      item.word;
+    const meaningToSave = item.meaningVi || enriched?.meaningVi || item.word;
     const isMongoId = scenario?._id && /^[0-9a-fA-F]{24}$/.test(String(scenario._id));
 
     try {
@@ -665,8 +880,7 @@ export default function VocabularySetDetailPage() {
         phonetic: item.phonetic || enriched?.phonetic || '',
         partOfSpeech: item.pos || enriched?.partOfSpeech || '',
         meaning: meaningToSave,
-        description: item.definition || enriched?.definitions?.[0]?.definition || '',
-        exampleSentence: item.example || topEx?.en || enriched?.definitions?.[0]?.example || '',
+        exampleSentence: item.example || topEx?.en || '',
         exampleTranslation: item.exampleTranslation || topEx?.vi || '',
         audioUrl: item.audioUrl || enriched?.audioUrl || '',
         scenarioId: isMongoId ? scenario._id : null,
@@ -678,7 +892,7 @@ export default function VocabularySetDetailPage() {
       }
       await loadDetail();
     } catch (err) {
-      console.warn('Không thể lưu từ mở rộng của tình huống:', err.message);
+      console.warn('Không thể lưu từ mở rộng:', err.message);
     }
   };
 
@@ -692,7 +906,6 @@ export default function VocabularySetDetailPage() {
     }
   };
 
-  // Mở modal thêm hoặc sửa từ trong danh mục cá nhân
   const openAddWordModal = () => {
     setEditingWordDoc(null);
     setWordForm({
@@ -751,10 +964,7 @@ export default function VocabularySetDetailPage() {
         audioUrl: data.audioUrl || prev.audioUrl,
         exampleSentence: topEx?.en || fallbackEx || prev.exampleSentence,
         exampleTranslation: topEx?.vi || prev.exampleTranslation,
-        meaning: prev.meaning.trim() ? prev.meaning : data.meaningVi || prev.meaning,
-        description: prev.description.trim()
-          ? prev.description
-          : data.definitions?.[0]?.definition || prev.description
+        meaning: prev.meaning.trim() ? prev.meaning : data.meaningVi || prev.meaning
       }));
 
       setWordLookupInfo(
@@ -831,56 +1041,123 @@ export default function VocabularySetDetailPage() {
       setIsEditCatOpen(false);
       if (updatedName !== parsedKey.name) {
         navigate(`/vocabularies/sets/custom:${encodeURIComponent(updatedName)}`, {
-          replace: true
+          replace: true,
+          state: location.state
         });
       } else {
         await loadDetail();
       }
     } catch (err) {
-      console.warn('Không thể cập nhật danh mục:', err.message);
+      console.warn('Không thể cập nhật thư mục:', err.message);
     } finally {
       setSavingCat(false);
     }
   };
 
   const modalDefaultSourceKey = useMemo(() => {
+    if (parsedKey.type === 'stage') {
+      return `stage:${parsedKey.cefr}:${parsedKey.stageNumber}`;
+    }
+    if (parsedKey.type === 'mispronounced') return 'mispronounced';
     if (parsedKey.type === 'preset') return `preset:${parsedKey.slug}`;
     if (parsedKey.type === 'scenario') return `scenario:${scenario?._id || parsedKey.id}`;
     if (parsedKey.type === 'custom') return `custom:${customCategoryMeta?.name || parsedKey.name}`;
-    return 'random';
+    return 'ai-saved';
   }, [parsedKey, scenario?._id, customCategoryMeta?.name]);
 
-  const modalPreviewSet = useMemo(() => {
-    if (parsedKey.type === 'preset' || parsedKey.type === 'topic') return null;
-    const cards = detailData.words.map(
-      (w) =>
-        w.savedDoc || {
-          _id: `preview_${w.word}`,
-          word: w.word,
-          phonetic: w.phonetic,
-          meaning: w.meaning,
-          description: w.description || '',
-          exampleSentence: w.example,
-          exampleTranslation: w.exampleTranslation,
-          audioUrl: w.audioUrl || '',
-          masteryStatus: 'new'
-        }
-    );
-    return {
-      key: modalDefaultSourceKey === 'random' ? 'ai-saved' : modalDefaultSourceKey,
-      title: detailData.title,
-      cards
-    };
-  }, [parsedKey.type, detailData, modalDefaultSourceKey]);
+  const activeDeckCards = useMemo(() => {
+    const sourceList =
+      parsedKey.type === 'preset' || parsedKey.type === 'topic' ? presetWords : detailData.words;
+    return (sourceList || [])
+      .map((w) =>
+        w.savedDoc
+          ? w.savedDoc
+          : {
+              _id: `preview_${w.word}`,
+              word: w.word,
+              phonetic: w.phonetic || '',
+              partOfSpeech: w.partOfSpeech || w.pos || '',
+              meaning: w.meaning || w.meaningVi || w.word,
+              description: parsedKey.type === 'custom' ? w.description || '' : '',
+              exampleSentence: w.example || '',
+              exampleTranslation: w.exampleTranslation || '',
+              audioUrl: w.audioUrl || '',
+              masteryStatus: 'new'
+            }
+      )
+      .filter((c) => c.word && c.meaning);
+  }, [parsedKey.type, presetWords, detailData.words]);
 
-  const handleStartReviewThisSet = () => {
+  const activeGameItems = useMemo(
+    () =>
+      activeDeckCards.map((c, idx) => ({
+        id: String(c._id || `deck_${idx}_${c.word}`),
+        word: c.word,
+        meaning: c.meaning,
+        phonetic: c.phonetic || '',
+        audioUrl: c.audioUrl || '',
+        exampleSentence: c.exampleSentence || '',
+        exampleTranslation: c.exampleTranslation || ''
+      })),
+    [activeDeckCards]
+  );
+
+  const deckTitle = useMemo(() => {
+    if (parsedKey.type === 'preset' || parsedKey.type === 'topic') {
+      return presetMeta
+        ? isEnMode
+          ? presetMeta.titleEn
+          : presetMeta.titleVi
+        : parsedKey.category || parsedKey.slug;
+    }
+    return detailData.title;
+  }, [parsedKey, presetMeta, detailData.title, isEnMode]);
+
+  const modalPreviewSet = useMemo(() => {
+    if (activeDeckCards.length === 0) return null;
+    return {
+      key: modalDefaultSourceKey,
+      title: deckTitle,
+      cards: activeDeckCards
+    };
+  }, [activeDeckCards, modalDefaultSourceKey, deckTitle]);
+
+  const handleOpenFlashcardWithPron = () => {
+    if (activeDeckCards.length === 0) return;
+    setIsActionMenuOpen(false);
+    const limitCount = Math.min(30, Math.max(1, activeDeckCards.length));
+    navigate(`/vocabularies/review?mode=flashcard&dueOnly=false&limit=${limitCount}`, {
+      state: {
+        customCards: activeDeckCards,
+        setTitle: deckTitle,
+        enablePronunciation: true,
+        returnTo: location.pathname,
+        returnState: location.state
+      }
+    });
+  };
+
+  const handleOpenSrsModal = () => {
+    setIsActionMenuOpen(false);
     setIsReviewModalOpen(true);
+  };
+
+  const handleLaunchMiniGame = (gameSlug) => {
+    if (activeGameItems.length === 0) return;
+    setIsActionMenuOpen(false);
+    const gameSourceKey = modalDefaultSourceKey;
+    navigate(`/games/${gameSlug}?source=${encodeURIComponent(gameSourceKey)}`, {
+      state: {
+        sourceTitle: deckTitle,
+        customItems: activeGameItems
+      }
+    });
   };
 
   const floatingBackButton = showFloatingBack ? (
     <button
       type="button"
-      onClick={() => navigate('/vocabularies')}
+      onClick={handleGoBack}
       title={text('Quay lại', 'Back')}
       aria-label={text('Quay lại', 'Back')}
       className="fixed bottom-6 right-6 z-30 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-white/95 dark:bg-gray-800/95 backdrop-blur-md border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-gray-100 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 text-xs font-bold shadow-lg transition cursor-pointer animate-fadeIn"
@@ -890,18 +1167,114 @@ export default function VocabularySetDetailPage() {
     </button>
   ) : null;
 
+  // Component dropdown "Học & Ôn tập ▾" dùng chung cho mọi màn hình chi tiết
+  const renderStudyDropdown = () => {
+    if (activeDeckCards.length === 0) return null;
+    return (
+      <div className="relative" ref={actionMenuRef}>
+        <button
+          type="button"
+          onClick={() => setIsActionMenuOpen((prev) => !prev)}
+          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          <span>{text('Học & Ôn tập', 'Study & Review')}</span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 transition-transform ${
+              isActionMenuOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {isActionMenuOpen && (
+          <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-2xl p-2 z-40 space-y-1 animate-fadeIn">
+            <button
+              type="button"
+              onClick={handleOpenFlashcardWithPron}
+              className="w-full text-left p-2.5 rounded-xl hover:bg-emerald-50/70 dark:hover:bg-emerald-950/40 transition flex items-start gap-2.5 cursor-pointer group"
+            >
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                <Mic className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-gray-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-400">
+                  {text('Flashcard + Phát âm', 'Flashcard + Pronunciation')}
+                </p>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">
+                  {text(
+                    'Lật thẻ nghe đọc, chấm điểm phát âm Azure ngay tại thẻ',
+                    'Flip cards, listen, and score pronunciation with Azure'
+                  )}
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenSrsModal}
+              className="w-full text-left p-2.5 rounded-xl hover:bg-emerald-50/70 dark:hover:bg-emerald-950/40 transition flex items-start gap-2.5 cursor-pointer group"
+            >
+              <div className="w-8 h-8 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0 mt-0.5">
+                <Layers className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-gray-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-400">
+                  {text('Ôn tập SRS', 'SRS Review')}
+                </p>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">
+                  {text(
+                    'Trắc nghiệm, nghe điền từ & đặt câu nhắc lại theo lịch SRS',
+                    'Quiz, listening, and sentence practice scheduled by SRS'
+                  )}
+                </p>
+              </div>
+            </button>
+
+            <div className="pt-1.5 mt-1 border-t border-gray-100 dark:border-gray-700/80 p-2 space-y-2">
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-6 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Gamepad2 className="w-3.5 h-3.5" />
+                </div>
+                <span className="text-xs font-extrabold text-gray-900 dark:text-white">
+                  {text('Chơi Mini-game với bộ này', 'Play Mini-game with Set')}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleLaunchMiniGame('word-match')}
+                  className="py-1.5 px-2 rounded-lg bg-gray-50 dark:bg-gray-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-gray-200 dark:border-gray-700 hover:border-emerald-500 text-[11px] font-bold text-gray-700 dark:text-gray-200 text-center transition cursor-pointer"
+                >
+                  {text('Nối từ', 'Match')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLaunchMiniGame('sentence-bridge')}
+                  className="py-1.5 px-2 rounded-lg bg-gray-50 dark:bg-gray-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-gray-200 dark:border-gray-700 hover:border-emerald-500 text-[11px] font-bold text-gray-700 dark:text-gray-200 text-center transition cursor-pointer"
+                >
+                  {text('Xây cầu', 'Bridge')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLaunchMiniGame('bubble-pop')}
+                  className="py-1.5 px-2 rounded-lg bg-gray-50 dark:bg-gray-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-gray-200 dark:border-gray-700 hover:border-emerald-500 text-[11px] font-bold text-gray-700 dark:text-gray-200 text-center transition cursor-pointer"
+                >
+                  {text('Bong bóng', 'Bubble')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   // =========================================================================
-  // RENDER CHẾ ĐỘ BỘ TỪ CÓ SẴN (OXFORD 3000 / OXFORD 5000 / NGSL) & CHỦ ĐỀ MASTER
+  // RENDER TƯƠNG THÍCH NGƯỢC CHO ROUTE CŨ (preset: / topic:) — ĐÃ ĐỒNG BỘ TIẾNG VIỆT
   // =========================================================================
   if (parsedKey.type === 'preset' || parsedKey.type === 'topic') {
     const categoryNames = customCategories.map((c) => c.name).filter(Boolean);
-    const formatSourceBadge = (s) => {
-      if (s === 'oxford3000') return 'Oxford 3000';
-      if (s === 'oxford5000') return 'Oxford 5000';
-      if (s === 'ngsl') return 'NGSL';
-      if (s === 'scenario') return text('Bài học', 'Lesson');
-      return s;
-    };
 
     return (
       <div className="max-w-5xl mx-auto space-y-5 animate-fadeIn pb-20">
@@ -909,7 +1282,7 @@ export default function VocabularySetDetailPage() {
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => navigate('/vocabularies')}
+              onClick={handleGoBack}
               title={text('Quay lại', 'Back')}
               aria-label={text('Quay lại', 'Back')}
               className="inline-flex items-center justify-center p-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 transition cursor-pointer shrink-0"
@@ -919,11 +1292,6 @@ export default function VocabularySetDetailPage() {
 
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                {presetMeta?.sourceBadge && (
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
-                    {presetMeta.sourceBadge}
-                  </span>
-                )}
                 {presetMeta?.cefrLevel && (
                   <span className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 text-[11px] font-extrabold">
                     {presetMeta.cefrLevel}
@@ -939,27 +1307,12 @@ export default function VocabularySetDetailPage() {
                 )}
               </div>
               <h1 className="text-lg sm:text-2xl font-black text-gray-900 dark:text-white tracking-tight truncate mt-0.5">
-                {presetMeta
-                  ? isEnMode
-                    ? presetMeta.titleEn
-                    : presetMeta.titleVi
-                  : parsedKey.type === 'topic'
-                  ? parsedKey.category
-                  : parsedKey.slug}
+                {deckTitle}
               </h1>
             </div>
           </div>
 
-          {parsedKey.type === 'preset' && presetMeta?.savedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setIsReviewModalOpen(true)}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>{text('Ôn tập từ đã lưu', 'Review Saved')}</span>
-            </button>
-          )}
+          {renderStudyDropdown()}
         </div>
 
         {/* Tìm kiếm & Lọc A-Z */}
@@ -1050,7 +1403,7 @@ export default function VocabularySetDetailPage() {
           </div>
         </div>
 
-        {/* Danh sách từ bộ có sẵn */}
+        {/* Danh sách từ */}
         {loading ? (
           <div className="p-8 text-center text-xs text-gray-400 bg-white dark:bg-gray-800 rounded-2xl border border-gray-200/80 dark:border-gray-700">
             {text('Đang tải bộ từ vựng...', 'Loading word list...')}
@@ -1069,6 +1422,7 @@ export default function VocabularySetDetailPage() {
               const isExpanded = Boolean(lookupData);
               const isLoadingLookup = lookupLoadingWord === lower;
               const isPickerOpen = saveTargetWord === lower;
+              const viMeaning = item.savedDoc?.meaning || item.meaningVi || lookupData?.meaningVi;
 
               return (
                 <div
@@ -1104,33 +1458,20 @@ export default function VocabularySetDetailPage() {
                             {item.cefr}
                           </span>
                         )}
-                        {parsedKey.type === 'topic' &&
-                          Array.isArray(item.sources) &&
-                          item.sources.map((src) => (
-                            <span
-                              key={src}
-                              className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold"
-                            >
-                              {formatSourceBadge(src)}
-                            </span>
-                          ))}
                       </div>
 
-                      {(item.meaningVi || lookupData?.meaningVi) && (
+                      {viMeaning && (
                         <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                          {item.meaningVi || lookupData?.meaningVi}
-                        </p>
-                      )}
-
-                      {item.definition && (
-                        <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
-                          {item.definition}
+                          {viMeaning}
                         </p>
                       )}
 
                       {item.example && (
                         <p className="text-xs text-gray-500 dark:text-gray-400 italic">
                           &ldquo;{item.example}&rdquo;
+                          {item.exampleTranslation && (
+                            <span className="block not-italic mt-0.5">{item.exampleTranslation}</span>
+                          )}
                         </p>
                       )}
                     </div>
@@ -1180,7 +1521,6 @@ export default function VocabularySetDetailPage() {
                     </div>
                   </div>
 
-                  {/* Chọn nơi lưu (Sổ từ / Danh mục cá nhân) */}
                   {isPickerOpen && !item.savedDoc && (
                     <div className="pt-2.5 border-t border-gray-100 dark:border-gray-700/80 flex flex-wrap items-center gap-2 text-xs animate-fadeIn">
                       <span className="font-bold text-gray-600 dark:text-gray-300">
@@ -1191,7 +1531,7 @@ export default function VocabularySetDetailPage() {
                         onClick={() => handleSavePresetWord(item, '')}
                         className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
                       >
-                        {text('Sổ từ vựng (chung)', 'General Notebook')}
+                        {text('Sổ từ của tôi', 'My Notebook')}
                       </button>
 
                       {categoryNames.length > 0 && (
@@ -1212,38 +1552,19 @@ export default function VocabularySetDetailPage() {
                             onClick={() => handleSavePresetWord(item, saveTargetCategory)}
                             className="px-3 py-1 rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 font-bold hover:bg-emerald-50 cursor-pointer"
                           >
-                            {text('Lưu vào danh mục này', 'Save to Category')}
+                            {text('Lưu vào thư mục này', 'Save to Folder')}
                           </button>
                         </>
                       )}
                     </div>
                   )}
 
-                  {/* Chi tiết tra cứu từ Free Dictionary API + Tatoeba */}
                   {isExpanded && lookupData && (
-                    <div className="pt-3 border-t border-gray-100 dark:border-gray-700/80 space-y-2.5 text-xs animate-fadeIn">
-                      {lookupData.definitions?.length > 0 && (
-                        <div className="space-y-1">
-                          <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                            Free Dictionary API
-                          </p>
-                          <ul className="space-y-1 list-disc list-inside text-gray-700 dark:text-gray-300">
-                            {lookupData.definitions.slice(0, 3).map((d, di) => (
-                              <li key={di}>
-                                {d.partOfSpeech && (
-                                  <span className="italic text-gray-500 mr-1">({d.partOfSpeech})</span>
-                                )}
-                                <span>{d.definition}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-
+                    <div className="pt-3 border-t border-gray-100 dark:border-gray-700/80 space-y-2 text-xs animate-fadeIn">
                       {lookupData.tatoebaExamples?.length > 0 && (
                         <div className="space-y-1.5">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                            Tatoeba ({text('Câu ví dụ song ngữ', 'Bilingual Examples')})
+                            {text('Câu ví dụ song ngữ', 'Bilingual Examples')}
                           </p>
                           {lookupData.tatoebaExamples.map((ex, ei) => (
                             <div
@@ -1271,15 +1592,6 @@ export default function VocabularySetDetailPage() {
                           ))}
                         </div>
                       )}
-
-                      {!lookupData.definitions?.length && !lookupData.tatoebaExamples?.length && (
-                        <p className="text-gray-400">
-                          {text(
-                            'Chưa có thêm dữ liệu mở rộng từ từ điển cho từ này.',
-                            'No additional external dictionary entries found for this word.'
-                          )}
-                        </p>
-                      )}
                     </div>
                   )}
                 </div>
@@ -1288,7 +1600,6 @@ export default function VocabularySetDetailPage() {
           </div>
         )}
 
-        {/* Phân trang */}
         {presetPagination.totalPages > 1 && (
           <div className="flex items-center justify-between pt-2 text-xs">
             <button
@@ -1330,194 +1641,137 @@ export default function VocabularySetDetailPage() {
           customCategories={customCategories}
           dueCount={vocabDueCount}
           defaultSourceKey={modalDefaultSourceKey}
-          previewSet={null}
+          previewSet={modalPreviewSet}
         />
       </div>
     );
   }
 
   // =========================================================================
-  // RENDER CHẾ ĐỘ TÌNH HUỐNG AI (GIỮ NGUYÊN BỐ CỤC) & DANH MỤC CỦA TÔI
+  // RENDER CHUẨN HÓA CHO MỌI BỘ TỪ: SCENARIO / STAGE (20 TỪ) / CUSTOM / AI / MISPRONOUNCED
   // =========================================================================
-  const isCompactScenarioHeader = parsedKey.type === 'scenario' || parsedKey.type === 'ai';
+  const canSaveWholeDeck =
+    (parsedKey.type === 'scenario' ||
+      parsedKey.type === 'stage' ||
+      parsedKey.type === 'mispronounced') &&
+    detailData.words.length > 0 &&
+    !allSavedInDeck;
 
   return (
     <div className="max-w-5xl mx-auto space-y-5 animate-fadeIn pb-20">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
+      {/* HEADER VỚI ĐÚNG 2 NÚT HÀNH ĐỘNG CHÍNH GÓC TRÊN PHẢI */}
+      <div className="flex flex-wrap items-start sm:items-center justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
           <button
             type="button"
-            onClick={() => navigate('/vocabularies')}
+            onClick={handleGoBack}
             title={text('Quay lại', 'Back')}
             aria-label={text('Quay lại', 'Back')}
-            className="inline-flex items-center justify-center p-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 transition cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center p-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 transition cursor-pointer shrink-0 mt-0.5 sm:mt-0"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
-          {isCompactScenarioHeader && (
-            <h1 className="text-lg sm:text-2xl font-black text-gray-900 dark:text-white tracking-tight truncate">
-              {detailData.title}
-            </h1>
-          )}
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              {detailData.cefrLevel && (
+                <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-extrabold">
+                  {detailData.cefrLevel}
+                </span>
+              )}
+              {detailData.categoryLabel && (
+                <span className="text-[11px] font-bold text-gray-500 dark:text-gray-400">
+                  {detailData.categoryLabel}
+                </span>
+              )}
+              {detailData.words.length > 0 && (
+                <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                  · {detailData.words.length} {text('từ', 'words')}
+                  {savedWordsCount > 0 && (
+                    <span className="text-emerald-700 dark:text-emerald-400 font-bold ml-1">
+                      · {text('Đã thuộc', 'Mastered')} {masteredCount}/{detailData.words.length}
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg sm:text-2xl font-black text-gray-900 dark:text-white tracking-tight truncate">
+                {detailData.title}
+              </h1>
+              {parsedKey.type === 'custom' && customCategoryMeta?._id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCatForm({
+                      name: customCategoryMeta.name || '',
+                      description: customCategoryMeta.description || ''
+                    });
+                    setIsEditCatOpen(true);
+                  }}
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-emerald-600 cursor-pointer shrink-0"
+                  title={text('Sửa thông tin thư mục', 'Edit folder')}
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {detailData.description && (
+              <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-2">
+                {detailData.description}
+              </p>
+            )}
+          </div>
         </div>
 
-        {isCompactScenarioHeader && detailData.words.length > 0 && (
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            {parsedKey.type === 'scenario' && !allSavedInScenario && (
-              <button
-                type="button"
-                disabled={savingAll}
-                onClick={handleSaveWholeSet}
-                className="px-3.5 py-2 rounded-xl border border-emerald-600/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-xs font-bold transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>
-                  {savingAll
-                    ? text('Đang lưu...', 'Saving...')
-                    : text('Lưu bộ từ này', 'Save Set')}
-                </span>
-              </button>
-            )}
+        {/* CHỈ GIỮ ĐÚNG 2 NÚT HÀNH ĐỘNG CHÍNH */}
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {canSaveWholeDeck && (
             <button
               type="button"
-              onClick={handleStartReviewThisSet}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+              disabled={savingAll}
+              onClick={handleSaveAllWords}
+              className="px-3.5 py-2 rounded-xl border border-emerald-600/50 bg-white dark:bg-gray-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-xs font-bold transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
             >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>{text('Ôn tập bộ này', 'Review Set')}</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>
+                {savingAll
+                  ? text('Đang lưu...', 'Saving...')
+                  : text('Lưu tất cả', 'Save All')}
+              </span>
             </button>
-          </div>
-        )}
-      </div>
-
-      {/* 1. THÔNG TIN BỘ TỪ (CHỈ HIỂN THỊ CHO DANH MỤC CỦA TÔI) */}
-      {parsedKey.type === 'custom' && (
-      <section className="rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 shadow-2xs overflow-hidden">
-        <div className={`grid grid-cols-1 ${detailData.imageUrl ? 'md:grid-cols-12' : ''}`}>
-          {detailData.imageUrl && (
-            <div className="md:col-span-4 h-44 md:h-auto bg-gray-100 dark:bg-gray-900">
-              <img
-                src={detailData.imageUrl}
-                alt={detailData.title}
-                className="w-full h-full object-cover"
-              />
-            </div>
           )}
 
-          <div className={`${detailData.imageUrl ? 'md:col-span-8' : ''} p-5 space-y-4`}>
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                {detailData.cefrLevel && (
-                  <span className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200 text-[11px] font-extrabold">
-                    {detailData.cefrLevel}
-                  </span>
-                )}
-                {detailData.categoryLabel && (
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
-                    {detailData.categoryLabel}
-                  </span>
-                )}
-                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
-                  · {detailData.words.length} {text('từ vựng', 'words')}
-                </span>
-              </div>
+          {parsedKey.type === 'custom' && (
+            <button
+              type="button"
+              onClick={openAddWordModal}
+              className="px-3.5 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-emerald-500 text-xs font-bold text-gray-700 dark:text-gray-200 transition flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-emerald-600" />
+              <span>{text('Thêm từ', 'Add Word')}</span>
+            </button>
+          )}
 
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white tracking-tight">
-                  {detailData.title}
-                </h1>
-                {parsedKey.type === 'custom' && customCategoryMeta?._id && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCatForm({
-                        name: customCategoryMeta.name || '',
-                        description: customCategoryMeta.description || ''
-                      });
-                      setIsEditCatOpen(true);
-                    }}
-                    className="p-1.5 rounded-lg text-gray-400 hover:text-emerald-600 cursor-pointer"
-                    title={text('Sửa thông tin danh mục', 'Edit category')}
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              {detailData.description && (
-                <p className="text-xs sm:text-sm text-gray-600 dark:text-gray-300 leading-relaxed">
-                  {detailData.description}
-                </p>
-              )}
-            </div>
-
-            {detailData.objectives.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t border-gray-100 dark:border-gray-700/80">
-                <h2 className="text-xs font-extrabold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-                  {text('Mục đích giao tiếp', 'Communication Goals')}
-                </h2>
-                <ul className="space-y-1 text-xs text-gray-700 dark:text-gray-300 list-disc list-inside">
-                  {detailData.objectives.map((obj, idx) => (
-                    <li key={idx}>{obj}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <div className="pt-2 border-t border-gray-100 dark:border-gray-700/80 flex flex-wrap items-center justify-between gap-3">
-              {savedWordsCount > 0 ? (
-                <div className="flex items-center gap-3 text-xs">
-                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                    {text(
-                      `Đã ghi nhớ tốt: ${masteredCount}/${detailData.words.length}`,
-                      `Mastered: ${masteredCount}/${detailData.words.length}`
-                    )}
-                  </span>
-                </div>
-              ) : (
-                <span className="text-xs text-gray-400">
-                  {text('Chưa lưu vào sổ tay', 'Not saved yet')}
-                </span>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2">
-                {parsedKey.type === 'custom' && (
-                  <button
-                    type="button"
-                    onClick={openAddWordModal}
-                    className="px-3.5 py-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-emerald-500 text-xs font-bold text-gray-700 dark:text-gray-200 transition flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>{text('Thêm từ', 'Add Word')}</span>
-                  </button>
-                )}
-
-                {detailData.words.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleStartReviewThisSet}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>{text('Ôn tập bộ này', 'Review Set')}</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+          {renderStudyDropdown()}
         </div>
-      </section>
-      )}
+      </div>
 
-      {/* 2. DANH SÁCH TỪ VỰNG */}
+      {/* DANH SÁCH TỪ VỰNG CỐT LÕI (100% TIẾNG VIỆT ĐỒNG NHẤT) */}
       <section className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h2 className="text-base sm:text-lg font-extrabold text-gray-900 dark:text-white">
-            {text(
-              `Danh sách từ vựng (${detailData.words.length})`,
-              `Vocabulary List (${detailData.words.length})`
-            )}
+            {parsedKey.type === 'scenario'
+              ? text(
+                  `Từ & cụm từ cốt lõi (${detailData.words.length})`,
+                  `Core Phrases (${detailData.words.length})`
+                )
+              : text(
+                  `Danh sách từ vựng (${detailData.words.length})`,
+                  `Vocabulary List (${detailData.words.length})`
+                )}
           </h2>
 
           {detailData.words.length > 5 && (
@@ -1535,13 +1789,23 @@ export default function VocabularySetDetailPage() {
         </div>
 
         {loading ? (
-          <div className="p-8 text-center text-xs text-gray-400 bg-white dark:bg-gray-800 rounded-2xl border border-gray-200/80 dark:border-gray-700">
-            {text('Đang tải danh sách từ vựng...', 'Loading vocabulary...')}
+          <div className="p-8 text-center text-xs text-gray-400 bg-white dark:bg-gray-800 rounded-2xl border border-gray-200/80 dark:border-gray-700 flex items-center justify-center gap-2">
+            <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+            <span>
+              {parsedKey.type === 'stage'
+                ? text('Đang tải và chuẩn hóa nghĩa tiếng Việt...', 'Loading stage vocabulary...')
+                : text('Đang tải danh sách từ vựng...', 'Loading vocabulary...')}
+            </span>
           </div>
         ) : filteredWords.length === 0 ? (
           <div className="p-8 text-center bg-white dark:bg-gray-800 rounded-2xl border border-gray-200/80 dark:border-gray-700 space-y-2">
             <p className="text-sm font-bold text-gray-700 dark:text-gray-200">
-              {text('Chưa có từ vựng nào trong danh mục này', 'No words in this category yet')}
+              {parsedKey.type === 'mispronounced'
+                ? text(
+                    'Tuyệt vời! Bạn chưa có từ nào phát âm dưới 75 điểm.',
+                    'Great! You have no mispronounced words recorded yet.'
+                  )
+                : text('Chưa có từ vựng nào trong bộ này', 'No words in this folder yet')}
             </p>
             {parsedKey.type === 'custom' && (
               <button
@@ -1581,13 +1845,27 @@ export default function VocabularySetDetailPage() {
                         · {item.partOfSpeech}
                       </span>
                     )}
+                    {parsedKey.type === 'mispronounced' &&
+                      typeof item.accuracyScore === 'number' && (
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold ${
+                            item.accuracyScore >= 60
+                              ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                              : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {item.accuracyScore}/100
+                        </span>
+                      )}
                   </div>
 
+                  {/* Nghĩa tiếng Việt đồng nhất */}
                   <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
                     {item.meaning}
                   </p>
 
-                  {item.description && (
+                  {/* Chỉ hiện ghi chú cá nhân nếu là thư mục custom */}
+                  {parsedKey.type === 'custom' && item.description && (
                     <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
                       {item.description}
                     </p>
@@ -1614,7 +1892,7 @@ export default function VocabularySetDetailPage() {
                 </div>
 
                 {/* Trạng thái ghi nhớ / Sửa / Lưu / Xóa */}
-                <div className="flex items-center gap-1.5 shrink-0 self-start">
+                <div className="flex items-center gap-1.5 shrink-0 self-start flex-wrap">
                   {item.savedDoc ? (
                     <>
                       {(() => {
@@ -1637,14 +1915,8 @@ export default function VocabularySetDetailPage() {
                           return (
                             <>
                               {spokenBadge}
-                              <span
-                                title={text(
-                                  'Trạng thái sẽ tự động cập nhật theo độ chính xác khi bạn ôn tập từ này.',
-                                  'Mastery updates automatically based on your accuracy during review.'
-                                )}
-                                className="px-2.5 py-1 rounded-xl bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-[11px] font-bold text-gray-500 dark:text-gray-400"
-                              >
-                                {text('Chưa ôn tập', 'Not reviewed')}
+                              <span className="px-2.5 py-1 rounded-xl bg-gray-100 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-[11px] font-bold text-gray-500 dark:text-gray-400">
+                                {text('Đã lưu', 'Saved')}
                               </span>
                             </>
                           );
@@ -1678,13 +1950,7 @@ export default function VocabularySetDetailPage() {
                         return (
                           <>
                             {spokenBadge}
-                            <span
-                              title={text(
-                                'Độ chính xác ở lần ôn tập gần nhất (tự động cập nhật khi ôn tập).',
-                                'Latest review accuracy (updated automatically when you review).'
-                              )}
-                              className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold ${badgeMeta.cls}`}
-                            >
+                            <span className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold ${badgeMeta.cls}`}>
                               {badgeMeta.label}
                             </span>
                           </>
@@ -1728,12 +1994,58 @@ export default function VocabularySetDetailPage() {
         )}
       </section>
 
-      {/* 2B. TỪ VỰNG MỞ RỘNG OXFORD / NGSL LIÊN KẾT VỚI TÌNH HUỐNG */}
+      {/* CHUYỂN CHẶNG TRƯỚC / SAU CHO LỘ TRÌNH NỀN TẢNG 20 TỪ */}
+      {parsedKey.type === 'stage' && stageMeta && (
+        <div className="flex items-center justify-between pt-2 text-xs">
+          <button
+            type="button"
+            disabled={!stageMeta.hasPrev}
+            onClick={() =>
+              navigate(
+                `/vocabularies/sets/stage:${stageMeta.cefr}:${stageMeta.stageNumber - 1}`,
+                { state: location.state }
+              )
+            }
+            className="px-4 py-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 font-bold text-gray-700 dark:text-gray-200 disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span>{text('Chặng trước', 'Previous Stage')}</span>
+          </button>
+
+          <span className="font-bold text-gray-500 dark:text-gray-400">
+            {text(
+              `Chặng ${stageMeta.stageNumber} / ${stageMeta.stageCount}`,
+              `Stage ${stageMeta.stageNumber} / ${stageMeta.stageCount}`
+            )}
+          </span>
+
+          <button
+            type="button"
+            disabled={!stageMeta.hasNext}
+            onClick={() =>
+              navigate(
+                `/vocabularies/sets/stage:${stageMeta.cefr}:${stageMeta.stageNumber + 1}`,
+                { state: location.state }
+              )
+            }
+            className="px-4 py-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 font-bold text-gray-700 dark:text-gray-200 disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>{text('Chặng tiếp theo', 'Next Stage')}</span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* TỪ VỰNG MỞ RỘNG CÙNG CHỦ ĐỀ — THU GỌN TRONG ACCORDION MẶC ĐỊNH */}
       {parsedKey.type === 'scenario' && filteredExtendedWords.length > 0 && (
-        <section className="space-y-3 pt-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section className="rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 overflow-hidden">
+          <button
+            type="button"
+            onClick={handleToggleExtendedAccordion}
+            className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-gray-50/70 dark:hover:bg-gray-700/30 transition cursor-pointer"
+          >
             <div>
-              <h2 className="text-base sm:text-lg font-extrabold text-gray-900 dark:text-white">
+              <h2 className="text-sm sm:text-base font-extrabold text-gray-900 dark:text-white">
                 {text(
                   `Từ vựng mở rộng cùng chủ đề (${filteredExtendedWords.length})`,
                   `Extended Topic Vocabulary (${filteredExtendedWords.length})`
@@ -1741,167 +2053,113 @@ export default function VocabularySetDetailPage() {
               </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 {text(
-                  'Chọn lọc từ Oxford 3000, Oxford 5000 & NGSL gắn với ngữ cảnh bài học này',
-                  'Curated from Oxford 3000, Oxford 5000 & NGSL for this scenario'
+                  'Bấm để xem thêm từ vựng bổ trợ sát ngữ cảnh bài học này',
+                  'Click to expand optional supporting words for this topic'
                 )}
               </p>
             </div>
-          </div>
+            <div className="p-1.5 rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 shrink-0">
+              {isExtendedOpen ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </div>
+          </button>
 
-          <div className="space-y-2.5">
-            {filteredExtendedWords.map((item, idx) => {
-              const lower = item.word.toLowerCase();
-              const lookupData = expandedLookupMap[lower];
-              const isExpanded = Boolean(lookupData);
-              const isLoadingLookup = lookupLoadingWord === lower;
+          {isExtendedOpen && (
+            <div className="p-4 pt-2 border-t border-gray-100 dark:border-gray-700/80 space-y-2.5 animate-fadeIn">
+              {loadingExtendedVi ? (
+                <div className="py-6 text-center text-xs text-gray-500 flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                  <span>{text('Đang chuẩn hóa nghĩa tiếng Việt...', 'Loading Vietnamese meanings...')}</span>
+                </div>
+              ) : (
+                filteredExtendedWords.map((item, idx) => {
+                  const lower = item.word.toLowerCase();
+                  const lookupData = expandedLookupMap[lower];
+                  const viMeaning = item.savedDoc?.meaning || item.meaningVi || lookupData?.meaningVi;
 
-              return (
-                <div
-                  key={`ext_${item.word}_${idx}`}
-                  className="p-4 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 space-y-3"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-base font-extrabold text-gray-900 dark:text-white">
-                          {item.word}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handlePlayPresetWordAudio(item, `ext_${idx}`)}
-                          className="p-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 transition cursor-pointer"
-                          title={text('Nghe phát âm', 'Listen')}
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                        </button>
-                        {(item.phonetic || lookupData?.phonetic) && (
-                          <span className="text-xs font-mono text-gray-400">
-                            {item.phonetic || lookupData?.phonetic}
+                  return (
+                    <div
+                      key={`ext_${item.word}_${idx}`}
+                      className="p-3.5 rounded-xl bg-gray-50/70 dark:bg-gray-900/50 border border-gray-200/70 dark:border-gray-700/70 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm sm:text-base font-extrabold text-gray-900 dark:text-white">
+                            {item.word}
                           </span>
-                        )}
-                        {(item.pos || lookupData?.partOfSpeech) && (
-                          <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
-                            · {item.pos || lookupData?.partOfSpeech}
-                          </span>
-                        )}
-                        {item.cefr && (
-                          <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-[10px] font-extrabold text-gray-600 dark:text-gray-300">
-                            {item.cefr}
-                          </span>
-                        )}
-                        {Array.isArray(item.sources) &&
-                          item.sources.map((src) => (
-                            <span
-                              key={src}
-                              className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold"
-                            >
-                              {src === 'oxford3000'
-                                ? 'Oxford 3000'
-                                : src === 'oxford5000'
-                                ? 'Oxford 5000'
-                                : src === 'ngsl'
-                                ? 'NGSL'
-                                : src}
+                          <button
+                            type="button"
+                            onClick={() => handlePlayPresetWordAudio(item, `ext_${idx}`)}
+                            className="p-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 transition cursor-pointer"
+                            title={text('Nghe phát âm', 'Listen')}
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                          {(item.phonetic || lookupData?.phonetic) && (
+                            <span className="text-xs font-mono text-gray-400">
+                              {item.phonetic || lookupData?.phonetic}
                             </span>
-                          ))}
+                          )}
+                          {(item.pos || lookupData?.partOfSpeech) && (
+                            <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                              · {item.pos || lookupData?.partOfSpeech}
+                            </span>
+                          )}
+                          {item.cefr && (
+                            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[10px] font-extrabold text-gray-600 dark:text-gray-300">
+                              {item.cefr}
+                            </span>
+                          )}
+                        </div>
+
+                        {viMeaning && (
+                          <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                            {viMeaning}
+                          </p>
+                        )}
+
+                        {item.example && (
+                          <p className="text-xs text-gray-600 dark:text-gray-300 italic">
+                            &ldquo;{item.example}&rdquo;
+                            {item.exampleTranslation && (
+                              <span className="block not-italic text-gray-500 dark:text-gray-400 mt-0.5">
+                                {item.exampleTranslation}
+                              </span>
+                            )}
+                          </p>
+                        )}
                       </div>
 
-                      {(item.meaningVi || lookupData?.meaningVi) && (
-                        <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                          {item.meaningVi || lookupData?.meaningVi}
-                        </p>
-                      )}
-
-                      {item.definition && (
-                        <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
-                          {item.definition}
-                        </p>
-                      )}
-
-                      {item.example && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400 italic">
-                          &ldquo;{item.example}&rdquo;
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0 self-start flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => handleTogglePresetDetail(item.word)}
-                        className="px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-bold text-gray-600 dark:text-gray-300 hover:border-emerald-500 hover:text-emerald-600 transition flex items-center gap-1 cursor-pointer"
-                      >
-                        {isLoadingLookup ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : isExpanded ? (
-                          <ChevronUp className="w-3.5 h-3.5" />
+                      <div className="flex items-center gap-1.5 shrink-0 self-start">
+                        {item.savedDoc ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{text('Đã lưu', 'Saved')}</span>
+                          </span>
                         ) : (
-                          <ChevronDown className="w-3.5 h-3.5" />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveExtendedScenarioWord(item)}
+                            className="px-3 py-1.5 rounded-xl border border-emerald-600/40 bg-white dark:bg-gray-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{text('Lưu', 'Save')}</span>
+                          </button>
                         )}
-                        <span>{text('Chi tiết', 'Details')}</span>
-                      </button>
-
-                      {item.savedDoc ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{text('Đã lưu', 'Saved')}</span>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleSaveExtendedScenarioWord(item)}
-                          className="px-3 py-1.5 rounded-xl border border-emerald-600/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-xs font-bold transition flex items-center gap-1 cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>{text('Lưu', 'Save')}</span>
-                        </button>
-                      )}
+                      </div>
                     </div>
-                  </div>
-
-                  {isExpanded && lookupData && (
-                    <div className="pt-3 border-t border-gray-100 dark:border-gray-700/80 space-y-2 text-xs animate-fadeIn">
-                      {lookupData.definitions?.length > 0 && (
-                        <ul className="space-y-1 list-disc list-inside text-gray-700 dark:text-gray-300">
-                          {lookupData.definitions.slice(0, 3).map((d, di) => (
-                            <li key={di}>
-                              {d.partOfSpeech && (
-                                <span className="italic text-gray-500 mr-1">({d.partOfSpeech})</span>
-                              )}
-                              <span>{d.definition}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {lookupData.tatoebaExamples?.length > 0 && (
-                        <div className="space-y-1">
-                          {lookupData.tatoebaExamples.map((ex, ei) => (
-                            <div
-                              key={ei}
-                              className="p-2 rounded-xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200/70 dark:border-gray-700"
-                            >
-                              <p className="font-semibold text-gray-800 dark:text-gray-200">
-                                &ldquo;{ex.en}&rdquo;
-                              </p>
-                              {ex.vi && (
-                                <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5">
-                                  {ex.vi}
-                                </p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                  );
+                })
+              )}
+            </div>
+          )}
         </section>
       )}
 
-      {/* 3. MẪU CÂU GIAO TIẾP (NẾU LÀ BỘ TÌNH HUỐNG) */}
+      {/* MẪU CÂU GIAO TIẾP (NẾU LÀ BÀI HỌC TÌNH HUỐNG) */}
       {detailData.patterns.length > 0 && (
         <section className="space-y-3 pt-2">
           <h2 className="text-base sm:text-lg font-extrabold text-gray-900 dark:text-white">
@@ -1949,7 +2207,7 @@ export default function VocabularySetDetailPage() {
         </section>
       )}
 
-      {/* Modal Thêm / Sửa từ cho danh mục cá nhân */}
+      {/* Modal Thêm / Sửa từ cho thư mục cá nhân */}
       {isWordModalOpen && (
         <div
           onClick={() => setIsWordModalOpen(false)}
@@ -1963,7 +2221,7 @@ export default function VocabularySetDetailPage() {
               <h3 className="font-extrabold text-base text-gray-900 dark:text-white">
                 {editingWordDoc
                   ? text('Chỉnh sửa từ vựng', 'Edit Word')
-                  : text('Thêm từ vào danh mục', 'Add Word to Category')}
+                  : text('Thêm từ vào thư mục', 'Add Word to Folder')}
               </h3>
               <button
                 type="button"
@@ -1977,7 +2235,7 @@ export default function VocabularySetDetailPage() {
             <form onSubmit={handleSaveWordModal} className="space-y-3 text-xs">
               <div>
                 <label className="block font-bold text-gray-700 dark:text-gray-300 mb-1">
-                  {text('Tên danh mục *', 'Category Name *')}
+                  {text('Tên thư mục *', 'Folder Name *')}
                 </label>
                 <input
                   type="text"
@@ -2042,7 +2300,7 @@ export default function VocabularySetDetailPage() {
 
               <div>
                 <label className="block font-bold text-gray-700 dark:text-gray-300 mb-1">
-                  {text('Mô tả', 'Description')}
+                  {text('Ghi chú', 'Note')}
                 </label>
                 <textarea
                   rows={2}
@@ -2080,7 +2338,7 @@ export default function VocabularySetDetailPage() {
         </div>
       )}
 
-      {/* Modal Sửa tên / mô tả danh mục */}
+      {/* Modal Sửa tên / mô tả thư mục */}
       {isEditCatOpen && (
         <div
           onClick={() => setIsEditCatOpen(false)}
@@ -2092,7 +2350,7 @@ export default function VocabularySetDetailPage() {
           >
             <div className="flex items-center justify-between">
               <h3 className="font-extrabold text-base text-gray-900 dark:text-white">
-                {text('Chỉnh sửa danh mục', 'Edit Category')}
+                {text('Chỉnh sửa thư mục', 'Edit Folder')}
               </h3>
               <button
                 type="button"
@@ -2106,7 +2364,7 @@ export default function VocabularySetDetailPage() {
             <form onSubmit={handleEditCategorySubmit} className="space-y-3 text-xs">
               <div>
                 <label className="block font-bold text-gray-700 dark:text-gray-300 mb-1">
-                  {text('Tên danh mục *', 'Category Name *')}
+                  {text('Tên thư mục *', 'Folder Name *')}
                 </label>
                 <input
                   type="text"
@@ -2149,7 +2407,9 @@ export default function VocabularySetDetailPage() {
           </div>
         </div>
       )}
+
       {floatingBackButton}
+
       <VocabularyReviewSetupModal
         isOpen={isReviewModalOpen}
         onClose={() => setIsReviewModalOpen(false)}

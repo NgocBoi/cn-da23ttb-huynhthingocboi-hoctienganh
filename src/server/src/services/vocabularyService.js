@@ -10,12 +10,27 @@ import { getGeminiModel } from '../config/gemini.js';
 const SCENARIO_POPULATE_FIELDS =
   'title titleVi icon cefrLevel category contextDescription contextDescriptionVi imageUrl slug';
 
-function buildMasteryAccumulator(entry, vocabDoc) {
+function buildMasteryAccumulator(entry, vocabDoc, now = new Date()) {
   const status = typeof vocabDoc === 'string' ? vocabDoc : vocabDoc?.masteryStatus;
   entry.count += 1;
   if (status === 'mastered') entry.strongCount += 1;
   else if (status === 'learning') entry.mediumCount += 1;
   else entry.weakCount += 1;
+
+  const isDue =
+    status !== 'mastered' ||
+    (vocabDoc?.nextReviewAt && new Date(vocabDoc.nextReviewAt) <= now);
+  if (isDue) {
+    entry.dueCount = (entry.dueCount || 0) + 1;
+  }
+
+  const ts = Math.max(
+    vocabDoc?.updatedAt ? new Date(vocabDoc.updatedAt).getTime() : 0,
+    vocabDoc?.createdAt ? new Date(vocabDoc.createdAt).getTime() : 0
+  );
+  if (ts > (entry.lastActivityAt || 0)) {
+    entry.lastActivityAt = ts;
+  }
 
   const acc = vocabDoc?.lastReviewAccuracy;
   if (typeof acc === 'number' && !Number.isNaN(acc)) {
@@ -97,13 +112,14 @@ export const getVocabulariesService = async (
   const dueVocabs = allUserVocabs.filter(
     (v) => v.masteryStatus !== 'mastered' || (v.nextReviewAt && new Date(v.nextReviewAt) <= now)
   );
+  const uniqueDueIds = new Set(dueVocabs.map((v) => String(v._id)));
 
   const stats = {
     total: allUserVocabs.length,
     new: allUserVocabs.filter((v) => v.masteryStatus === 'new').length,
     learning: allUserVocabs.filter((v) => v.masteryStatus === 'learning').length,
     mastered: allUserVocabs.filter((v) => v.masteryStatus === 'mastered').length,
-    dueToday: dueVocabs.length
+    dueToday: uniqueDueIds.size
   };
 
   // Tổng hợp các bộ sưu tập theo Tình huống & Danh mục cá nhân
@@ -138,6 +154,8 @@ export const getVocabulariesService = async (
         imageUrl: sc.imageUrl || '',
         icon: sc.icon || '💬',
         count: 0,
+        dueCount: 0,
+        lastActivityAt: 0,
         weakCount: 0,
         mediumCount: 0,
         strongCount: 0,
@@ -145,7 +163,7 @@ export const getVocabulariesService = async (
         accuracySum: 0,
         avgAccuracy: null
       };
-      buildMasteryAccumulator(existing, v);
+      buildMasteryAccumulator(existing, v, now);
       collectionsMap.set(key, existing);
     });
 
@@ -158,13 +176,15 @@ export const getVocabulariesService = async (
         source: 'custom',
         collectionName: name,
         title: name,
-        subtitle: 'Danh mục của tôi',
+        subtitle: 'Thư mục của tôi',
         description: '',
         cefrLevel: '',
         category: 'Custom',
         imageUrl: '',
         icon: '🗂️',
         count: 0,
+        dueCount: 0,
+        lastActivityAt: 0,
         weakCount: 0,
         mediumCount: 0,
         strongCount: 0,
@@ -172,7 +192,7 @@ export const getVocabulariesService = async (
         accuracySum: 0,
         avgAccuracy: null
       };
-      buildMasteryAccumulator(existing, v);
+      buildMasteryAccumulator(existing, v, now);
       collectionsMap.set(key, existing);
     }
   });
@@ -186,6 +206,8 @@ export const getVocabulariesService = async (
       name: cat.name,
       description: cat.description || '',
       count: 0,
+      dueCount: 0,
+      lastActivityAt: cat.updatedAt ? new Date(cat.updatedAt).getTime() : 0,
       weakCount: 0,
       mediumCount: 0,
       strongCount: 0,
@@ -206,6 +228,8 @@ export const getVocabulariesService = async (
       name: colName,
       description: '',
       count: 0,
+      dueCount: 0,
+      lastActivityAt: 0,
       weakCount: 0,
       mediumCount: 0,
       strongCount: 0,
@@ -213,14 +237,16 @@ export const getVocabulariesService = async (
       accuracySum: 0,
       avgAccuracy: null
     };
-    buildMasteryAccumulator(existing, v);
+    buildMasteryAccumulator(existing, v, now);
     customCategoriesMap.set(lower, existing);
   });
 
   return {
     vocabularies,
     stats,
-    collections: Array.from(collectionsMap.values()),
+    collections: Array.from(collectionsMap.values()).sort(
+      (a, b) => (b.lastActivityAt || 0) - (a.lastActivityAt || 0)
+    ),
     customCategories: Array.from(customCategoriesMap.values())
   };
 };

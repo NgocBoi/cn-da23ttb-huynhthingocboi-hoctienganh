@@ -1,5 +1,6 @@
 import express from 'express';
 import { authMiddleware } from '../middlewares/authMiddleware.js';
+import { uploadAudio } from '../middlewares/uploadMiddleware.js';
 import {
   getVocabularies,
   createVocabulary,
@@ -16,6 +17,10 @@ import {
   getVocabTopics,
   getVocabTopicDetail,
   getScenarioMasterVocab,
+  getFoundationStages,
+  getFoundationStageDetail,
+  getMispronouncedWords,
+  assessVocabPronunciation,
   lookupDictionaryWord,
   getDailyReview,
   evaluateVocabSentence,
@@ -31,7 +36,11 @@ router.get('/presets', getPresetSets);
 router.get('/presets/:slug', getPresetSetDetail);
 router.get('/topics', getVocabTopics);
 router.get('/topics/:category', getVocabTopicDetail);
+router.get('/stages', getFoundationStages);
+router.get('/stages/:cefr/:stageNumber', getFoundationStageDetail);
+router.get('/mispronounced', getMispronouncedWords);
 router.get('/scenarios/:slugOrId/words', getScenarioMasterVocab);
+router.post('/assess-pronunciation', uploadAudio.single('audio'), assessVocabPronunciation);
 router.get('/dictionary/lookup', lookupDictionaryWord);
 router.get('/categories', getCategories);
 router.post('/categories', createCategory);

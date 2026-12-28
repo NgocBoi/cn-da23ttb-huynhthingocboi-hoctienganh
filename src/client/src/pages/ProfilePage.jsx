@@ -29,6 +29,7 @@ import {
   verifyPasswordApi,
   changePasswordApi
 } from '../services/userService';
+import PronunciationLineChart from '../components/profile/PronunciationLineChart';
 
 const CEFR_OPTIONS = [
   { value: 'A1', labelVi: 'A1 - Căn bản', labelEn: 'A1 - Beginner' },
@@ -57,6 +58,14 @@ export default function ProfilePage() {
     xp: user?.xp || 0,
     completedSessions: 0,
     totalSessions: 0
+  });
+  const [pronunciationStats, setPronunciationStats] = useState({
+    averageScore: null,
+    bestScore: null,
+    latestScore: null,
+    trendDelta: null,
+    totalAssessedSessions: 0,
+    history: []
   });
 
   // Thông tin cơ bản có thể chỉnh sửa
@@ -106,6 +115,9 @@ export default function ProfilePage() {
         }
         if (res.data.stats) {
           setStats(res.data.stats);
+        }
+        if (res.data.pronunciationStats) {
+          setPronunciationStats(res.data.pronunciationStats);
         }
       } catch (err) {
         console.warn('Không thể tải chi tiết hồ sơ:', err.message);
@@ -380,7 +392,7 @@ export default function ProfilePage() {
   // =========================================================================
   if (!isEditing) {
     return (
-      <div className="max-w-3xl mx-auto space-y-5 animate-fadeIn pb-10">
+      <div className="max-w-4xl mx-auto space-y-6 animate-fadeIn pb-12">
         {/* Thông tin cơ bản người dùng (Avatar tròn + Thông tin + Nút chỉnh sửa) */}
         <div className="pb-4 border-b border-gray-200/80 dark:border-gray-700/80 space-y-3">
           <div className="flex items-start justify-between gap-4">
@@ -440,7 +452,7 @@ export default function ProfilePage() {
         </div>
 
         {/* Thống kê học tập */}
-        <section className="space-y-3">
+        <section className="space-y-4">
           <h2 className="text-base sm:text-lg font-extrabold text-gray-900 dark:text-white">
             {text('Thống kê', 'Statistics')}
           </h2>
@@ -488,6 +500,11 @@ export default function ProfilePage() {
               </div>
             </div>
           </div>
+
+          <PronunciationLineChart
+            pronunciationStats={pronunciationStats}
+            loading={loading}
+          />
         </section>
       </div>
     );
@@ -497,7 +514,7 @@ export default function ProfilePage() {
   // CHẾ ĐỘ CHỈNH SỬA HỒ SƠ & CÀI ĐẶT MẬT KHẨU (KHI CLICK NÚT CHỈNH SỬA)
   // =========================================================================
   return (
-    <div className="max-w-3xl mx-auto space-y-5 animate-fadeIn pb-10">
+    <div className="max-w-4xl mx-auto space-y-5 animate-fadeIn pb-10">
       {/* Nút quay lại chế độ xem Public */}
       <div>
         <button

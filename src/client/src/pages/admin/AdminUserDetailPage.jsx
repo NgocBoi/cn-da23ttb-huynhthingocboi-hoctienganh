@@ -46,6 +46,7 @@ export default function AdminUserDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState('sessions');
+  const [avatarError, setAvatarError] = useState(false);
 
   // Lock modal
   const [lockModalOpen, setLockModalOpen] = useState(false);
@@ -72,6 +73,10 @@ export default function AdminUserDetailPage() {
 
   const targetUser = detail?.user;
   const stats = detail?.learningStats;
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [targetUser?._id, targetUser?.avatarUrl]);
 
   const handleToggleLock = async (e) => {
     e.preventDefault();
@@ -104,7 +109,7 @@ export default function AdminUserDetailPage() {
           className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-600 dark:text-gray-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Quay lại danh sách người dùng</span>
+          <span>Quay lại</span>
         </Link>
       </div>
 
@@ -125,9 +130,18 @@ export default function AdminUserDetailPage() {
           <div className="p-6 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 shadow-xs mb-6">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="flex items-start gap-4">
-                <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white font-black text-xl shrink-0">
-                  {targetUser.fullName?.charAt(0)?.toUpperCase() || 'U'}
-                </div>
+                {targetUser.avatarUrl && !avatarError ? (
+                  <img
+                    src={targetUser.avatarUrl}
+                    alt={targetUser.fullName || 'Avatar'}
+                    onError={() => setAvatarError(true)}
+                    className="w-14 h-14 rounded-full object-cover border-2 border-gray-200 dark:border-gray-700 shrink-0 shadow-xs"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white font-black text-xl shrink-0">
+                    {targetUser.fullName?.charAt(0)?.toUpperCase() || 'U'}
+                  </div>
+                )}
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-xl font-black text-gray-900 dark:text-white">
@@ -352,17 +366,6 @@ export default function AdminUserDetailPage() {
             >
               Dòng thời gian học tập ({detail.activityTimeline?.length || 0})
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('audit')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                activeTab === 'audit'
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300'
-              }`}
-            >
-              Nhật ký tác động quản trị ({detail.auditHistory?.length || 0})
-            </button>
           </div>
 
           <div className="rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 shadow-xs overflow-hidden">
@@ -435,32 +438,6 @@ export default function AdminUserDetailPage() {
                       </div>
                       <span className="text-xs text-gray-400 shrink-0">
                         {formatDateTime(ev.timestamp)}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {activeTab === 'audit' && (
-              <div className="divide-y divide-gray-100 dark:divide-gray-700/60">
-                {!detail.auditHistory?.length ? (
-                  <p className="py-10 text-center text-xs text-gray-500">
-                    Chưa có thao tác quản trị nào lên tài khoản này.
-                  </p>
-                ) : (
-                  detail.auditHistory.map((log) => (
-                    <div key={log._id} className="px-5 py-3.5 flex items-start justify-between gap-4">
-                      <div>
-                        <span className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-700 text-[11px] font-bold text-gray-700 dark:text-gray-200">
-                          {log.action}
-                        </span>
-                        <p className="text-sm font-semibold text-gray-900 dark:text-white mt-1">
-                          {log.summary}
-                        </p>
-                      </div>
-                      <span className="text-xs text-gray-400 shrink-0">
-                        {formatDateTime(log.createdAt)}
                       </span>
                     </div>
                   ))

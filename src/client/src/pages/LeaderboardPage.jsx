@@ -2,16 +2,10 @@ import React, { useState, useEffect } from 'react';
 import {
   Trophy,
   Crown,
-  Medal,
   Flame,
   Zap,
   Sparkles,
-  TrendingUp,
-  Award,
-  HelpCircle,
-  Users,
-  ChevronRight,
-  ShieldCheck
+  HelpCircle
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -26,6 +20,7 @@ export default function LeaderboardPage() {
   const [leaderboardData, setLeaderboardData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showXpGuide, setShowXpGuide] = useState(false);
+  const [failedAvatarIds, setFailedAvatarIds] = useState(() => new Set());
 
   useEffect(() => {
     let isMounted = true;
@@ -52,6 +47,35 @@ export default function LeaderboardPage() {
   const topThree = leaderboardData?.topThree || [];
   const rankings = leaderboardData?.rankings || [];
   const currentUser = leaderboardData?.currentUser || null;
+
+  const markAvatarFailed = (id) => {
+    if (!id) return;
+    setFailedAvatarIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  };
+
+  const renderAvatar = (person, { sizeClass, fallbackClass, fallbackChar }) => {
+    const hasAvatar = person?.avatarUrl && !failedAvatarIds.has(person.id);
+    if (hasAvatar) {
+      return (
+        <img
+          src={person.avatarUrl}
+          alt={person.fullName || 'Avatar'}
+          onError={() => markAvatarFailed(person.id)}
+          className={`${sizeClass} object-cover shrink-0`}
+        />
+      );
+    }
+    return (
+      <div className={`${sizeClass} flex items-center justify-center shrink-0 ${fallbackClass}`}>
+        {person?.fullName?.trim()?.charAt(0)?.toUpperCase() || fallbackChar}
+      </div>
+    );
+  };
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 animate-fadeIn pb-16">
@@ -155,105 +179,98 @@ export default function LeaderboardPage() {
       )}
 
       {/* =========================================================================
-          3. BỤC VINH QUANG TOP 3 (PODIUM)
-         ========================================================================= */}
-      {topThree.length >= 3 && (
-        <div className="pt-6 pb-2">
-          <div className="grid grid-cols-3 gap-2 sm:gap-4 max-w-2xl mx-auto items-end text-center">
-            {/* HẠNG 2: BẠC (SILVER) */}
-            <div className="order-1 flex flex-col items-center space-y-2">
-              <div className="relative">
-                <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-3xl bg-gradient-to-br from-slate-200 to-slate-400 text-slate-800 dark:from-slate-700 dark:to-slate-900 dark:text-slate-100 border-2 border-slate-300 dark:border-slate-600 flex items-center justify-center font-black text-xl shadow-md">
-                  {topThree[1]?.fullName?.charAt(0) || '2'}
-                </div>
-                <span className="absolute -bottom-2 -right-1 w-6 h-6 rounded-full bg-slate-300 dark:bg-slate-700 border-2 border-white dark:border-gray-900 text-slate-800 dark:text-slate-200 text-xs font-black flex items-center justify-center shadow-xs">
-                  2
-                </span>
-              </div>
-              <div className="space-y-0.5 max-w-[110px] truncate">
-                <p className="font-extrabold text-xs sm:text-sm text-gray-900 dark:text-white truncate">
-                  {topThree[1]?.fullName}
-                </p>
-                <div className="inline-flex items-center space-x-1 text-xs font-black text-amber-600 dark:text-amber-400">
-                  <Zap className="w-3 h-3 fill-amber-500" />
-                  <span>{activeTab === 'weekly' ? topThree[1]?.weeklyXp : topThree[1]?.xp}</span>
-                </div>
-              </div>
-              <div className="w-full h-20 sm:h-24 rounded-t-2xl bg-gradient-to-t from-slate-200 to-slate-100 dark:from-slate-800 dark:to-gray-900 border-t-2 border-slate-300 dark:border-slate-700 flex items-center justify-center font-black text-slate-400 dark:text-slate-300 text-lg">
-                🥈 2nd
-              </div>
-            </div>
-
-            {/* HẠNG 1: VÀNG (GOLD CHAMPION) */}
-            <div className="order-2 flex flex-col items-center space-y-2 -mt-4">
-              <div className="relative">
-                <div className="absolute -top-6 left-1/2 -translate-x-1/2">
-                  <Crown className="w-6 h-6 text-amber-400 fill-amber-400 animate-bounce" />
-                </div>
-                <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-3xl bg-gradient-to-br from-amber-400 via-amber-500 to-yellow-600 text-white border-4 border-amber-200 dark:border-amber-600 flex items-center justify-center font-black text-2xl shadow-xl shadow-amber-500/25">
-                  {topThree[0]?.fullName?.charAt(0) || '1'}
-                </div>
-                <span className="absolute -bottom-2 -right-1 w-7 h-7 rounded-full bg-amber-400 border-2 border-white dark:border-gray-900 text-amber-950 text-sm font-black flex items-center justify-center shadow-xs">
-                  1
-                </span>
-              </div>
-              <div className="space-y-0.5 max-w-[130px] truncate">
-                <p className="font-black text-sm sm:text-base text-gray-900 dark:text-white truncate">
-                  {topThree[0]?.fullName}
-                </p>
-                <div className="inline-flex items-center space-x-1 text-sm font-black text-amber-600 dark:text-amber-400">
-                  <Zap className="w-4 h-4 fill-amber-500 text-amber-500" />
-                  <span>{activeTab === 'weekly' ? topThree[0]?.weeklyXp : topThree[0]?.xp} XP</span>
-                </div>
-              </div>
-              <div className="w-full h-28 sm:h-32 rounded-t-2xl bg-gradient-to-t from-amber-100 via-amber-50 to-amber-100/60 dark:from-amber-950/80 dark:via-gray-900 dark:to-gray-900 border-t-4 border-amber-400 flex items-center justify-center font-black text-amber-600 dark:text-amber-400 text-xl">
-                👑 1st
-              </div>
-            </div>
-
-            {/* HẠNG 3: ĐỒNG (BRONZE) */}
-            <div className="order-3 flex flex-col items-center space-y-2">
-              <div className="relative">
-                <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-3xl bg-gradient-to-br from-amber-700 to-amber-900 text-white border-2 border-amber-600 flex items-center justify-center font-black text-xl shadow-md">
-                  {topThree[2]?.fullName?.charAt(0) || '3'}
-                </div>
-                <span className="absolute -bottom-2 -right-1 w-6 h-6 rounded-full bg-amber-800 border-2 border-white dark:border-gray-900 text-amber-100 text-xs font-black flex items-center justify-center shadow-xs">
-                  3
-                </span>
-              </div>
-              <div className="space-y-0.5 max-w-[110px] truncate">
-                <p className="font-extrabold text-xs sm:text-sm text-gray-900 dark:text-white truncate">
-                  {topThree[2]?.fullName}
-                </p>
-                <div className="inline-flex items-center space-x-1 text-xs font-black text-amber-600 dark:text-amber-400">
-                  <Zap className="w-3 h-3 fill-amber-500" />
-                  <span>{activeTab === 'weekly' ? topThree[2]?.weeklyXp : topThree[2]?.xp}</span>
-                </div>
-              </div>
-              <div className="w-full h-16 sm:h-20 rounded-t-2xl bg-gradient-to-t from-amber-900/20 to-amber-900/10 dark:from-amber-950/70 dark:to-gray-900 border-t-2 border-amber-700/60 flex items-center justify-center font-black text-amber-700 dark:text-amber-400 text-base">
-                🥉 3rd
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          4. DANH SÁCH BẢNG XẾP HẠNG CHI TIẾT (RANKINGS LIST)
+          3. KHỐI THỐNG NHẤT: BỤC VINH QUANG TOP 3 + DANH SÁCH XẾP HẠNG
          ========================================================================= */}
       <div className="rounded-3xl bg-white dark:bg-gray-900 border border-gray-200/90 dark:border-gray-800 shadow-sm overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/60 flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <h3 className="text-xs sm:text-sm font-black uppercase tracking-wider text-gray-700 dark:text-gray-300">
-              {isEnMode ? 'ALL RANKINGS' : 'BẢNG XẾP HẠNG CHI TIẾT'}
-            </h3>
-          </div>
-          <span className="text-xs text-gray-400 font-bold">
-            {rankings.length} {isEnMode ? 'learners' : 'người học'}
-          </span>
-        </div>
+        {/* BỤC VINH QUANG TOP 3 (NỐI LIỀN PHÍA TRÊN DANH SÁCH) */}
+        {!loading && topThree.length >= 3 && (
+          <div className="pt-10 pb-0 px-4 sm:px-6 bg-gradient-to-b from-slate-50/70 to-white dark:from-gray-900/80 dark:to-gray-900 border-b border-gray-200/80 dark:border-gray-800">
+            <div className="grid grid-cols-3 gap-2 sm:gap-4 max-w-2xl mx-auto items-end text-center">
+              {/* HẠNG 2: BẠC (SILVER) */}
+              <div className="order-1 flex flex-col items-center space-y-2">
+                <div className="relative">
+                  {renderAvatar(topThree[1], {
+                    sizeClass: 'w-14 h-14 sm:w-16 sm:h-16 rounded-3xl border-2 border-slate-300 dark:border-slate-600 shadow-md',
+                    fallbackClass: 'bg-gradient-to-br from-slate-200 to-slate-400 text-slate-800 dark:from-slate-700 dark:to-slate-900 dark:text-slate-100 font-black text-xl',
+                    fallbackChar: '2'
+                  })}
+                  <span className="absolute -bottom-2 -right-1 w-6 h-6 rounded-full bg-slate-300 dark:bg-slate-700 border-2 border-white dark:border-gray-900 text-slate-800 dark:text-slate-200 text-xs font-black flex items-center justify-center shadow-xs">
+                    2
+                  </span>
+                </div>
+                <div className="space-y-0.5 max-w-[110px] truncate">
+                  <p className="font-extrabold text-xs sm:text-sm text-gray-900 dark:text-white truncate">
+                    {topThree[1]?.fullName}
+                  </p>
+                  <div className="inline-flex items-center space-x-1 text-xs font-black text-amber-600 dark:text-amber-400">
+                    <Zap className="w-3 h-3 fill-amber-500" />
+                    <span>{activeTab === 'weekly' ? topThree[1]?.weeklyXp : topThree[1]?.xp}</span>
+                  </div>
+                </div>
+                <div className="w-full h-20 sm:h-24 rounded-t-2xl bg-gradient-to-t from-slate-200 to-slate-100 dark:from-slate-800 dark:to-gray-900 border-t-2 border-slate-300 dark:border-slate-700 flex items-center justify-center font-black text-slate-400 dark:text-slate-300 text-lg">
+                  🥈 2nd
+                </div>
+              </div>
 
+              {/* HẠNG 1: VÀNG (GOLD CHAMPION) */}
+              <div className="order-2 flex flex-col items-center space-y-2 -mt-4">
+                <div className="relative">
+                  <div className="absolute -top-6 left-1/2 -translate-x-1/2">
+                    <Crown className="w-6 h-6 text-amber-400 fill-amber-400 animate-bounce" />
+                  </div>
+                  {renderAvatar(topThree[0], {
+                    sizeClass: 'w-18 h-18 sm:w-20 sm:h-20 rounded-3xl border-4 border-amber-200 dark:border-amber-600 shadow-xl shadow-amber-500/25',
+                    fallbackClass: 'bg-gradient-to-br from-amber-400 via-amber-500 to-yellow-600 text-white font-black text-2xl',
+                    fallbackChar: '1'
+                  })}
+                  <span className="absolute -bottom-2 -right-1 w-7 h-7 rounded-full bg-amber-400 border-2 border-white dark:border-gray-900 text-amber-950 text-sm font-black flex items-center justify-center shadow-xs">
+                    1
+                  </span>
+                </div>
+                <div className="space-y-0.5 max-w-[130px] truncate">
+                  <p className="font-black text-sm sm:text-base text-gray-900 dark:text-white truncate">
+                    {topThree[0]?.fullName}
+                  </p>
+                  <div className="inline-flex items-center space-x-1 text-sm font-black text-amber-600 dark:text-amber-400">
+                    <Zap className="w-4 h-4 fill-amber-500 text-amber-500" />
+                    <span>{activeTab === 'weekly' ? topThree[0]?.weeklyXp : topThree[0]?.xp} XP</span>
+                  </div>
+                </div>
+                <div className="w-full h-28 sm:h-32 rounded-t-2xl bg-gradient-to-t from-amber-100 via-amber-50 to-amber-100/60 dark:from-amber-950/80 dark:via-gray-900 dark:to-gray-900 border-t-4 border-amber-400 flex items-center justify-center font-black text-amber-600 dark:text-amber-400 text-xl">
+                  👑 1st
+                </div>
+              </div>
+
+              {/* HẠNG 3: ĐỒNG (BRONZE) */}
+              <div className="order-3 flex flex-col items-center space-y-2">
+                <div className="relative">
+                  {renderAvatar(topThree[2], {
+                    sizeClass: 'w-14 h-14 sm:w-16 sm:h-16 rounded-3xl border-2 border-amber-600 shadow-md',
+                    fallbackClass: 'bg-gradient-to-br from-amber-700 to-amber-900 text-white font-black text-xl',
+                    fallbackChar: '3'
+                  })}
+                  <span className="absolute -bottom-2 -right-1 w-6 h-6 rounded-full bg-amber-800 border-2 border-white dark:border-gray-900 text-amber-100 text-xs font-black flex items-center justify-center shadow-xs">
+                    3
+                  </span>
+                </div>
+                <div className="space-y-0.5 max-w-[110px] truncate">
+                  <p className="font-extrabold text-xs sm:text-sm text-gray-900 dark:text-white truncate">
+                    {topThree[2]?.fullName}
+                  </p>
+                  <div className="inline-flex items-center space-x-1 text-xs font-black text-amber-600 dark:text-amber-400">
+                    <Zap className="w-3 h-3 fill-amber-500" />
+                    <span>{activeTab === 'weekly' ? topThree[2]?.weeklyXp : topThree[2]?.xp}</span>
+                  </div>
+                </div>
+                <div className="w-full h-16 sm:h-20 rounded-t-2xl bg-gradient-to-t from-amber-900/20 to-amber-900/10 dark:from-amber-950/70 dark:to-gray-900 border-t-2 border-amber-700/60 flex items-center justify-center font-black text-amber-700 dark:text-amber-400 text-base">
+                  🥉 3rd
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* DANH SÁCH XẾP HẠNG */}
         {loading ? (
           <div className="py-20 flex flex-col items-center justify-center space-y-3">
             <div className="w-8 h-8 border-3 border-emerald-600 border-t-transparent rounded-full animate-spin" />
@@ -296,18 +313,22 @@ export default function LeaderboardPage() {
                       )}
                     </div>
 
-                    {/* Avatar Initial */}
-                    <div
-                      className={`w-10 h-10 rounded-2xl flex items-center justify-center font-black text-sm shrink-0 shadow-2xs ${
+                    {/* Avatar */}
+                    {renderAvatar(item, {
+                      sizeClass: `w-10 h-10 rounded-2xl shadow-2xs ${
                         isUser
-                          ? 'bg-emerald-600 text-white ring-2 ring-emerald-500/30'
+                          ? 'ring-2 ring-emerald-500/30'
+                          : 'border border-gray-200/70 dark:border-gray-700'
+                      }`,
+                      fallbackClass: `font-black text-sm ${
+                        isUser
+                          ? 'bg-emerald-600 text-white'
                           : item.rank <= 3
                           ? 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
                           : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300'
-                      }`}
-                    >
-                      {item.fullName.charAt(0).toUpperCase()}
-                    </div>
+                      }`,
+                      fallbackChar: 'U'
+                    })}
 
                     {/* Name & Title */}
                     <div className="min-w-0">

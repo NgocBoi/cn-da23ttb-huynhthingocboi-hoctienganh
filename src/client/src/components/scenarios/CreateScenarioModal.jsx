@@ -1,27 +1,17 @@
 import React, { useState } from 'react';
-import { X, Sparkles, Plus, Loader2 } from 'lucide-react';
+import { X, Sparkles, Loader2 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
-import {
-  SCENARIO_CATEGORIES,
-  getScenarioCategoryIcon
-} from '../../utils/scenarioCategories';
 
 export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess, onCreateScenario }) {
   const { language } = useLanguage();
   const isEnMode = language === 'en';
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState('Daily Life');
   const [cefrLevel, setCefrLevel] = useState('A2');
   const [contextDescription, setContextDescription] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   if (!isOpen) return null;
-
-  const categories = SCENARIO_CATEGORIES.map((c) => ({
-    id: c.value,
-    label: `${c.icon} ${isEnMode ? c.labelEn : c.labelVi}`
-  }));
 
   const cefrLevels = ['A1', 'A2', 'B1', 'B2', 'C1'];
 
@@ -47,10 +37,8 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess, 
       if (submitFn) {
         await submitFn({
           title: title.trim(),
-          category,
           cefrLevel,
-          contextDescription: contextDescription.trim(),
-          icon: getScenarioCategoryIcon(category),
+          contextDescription: contextDescription.trim()
         });
       }
       setTitle('');
@@ -111,29 +99,6 @@ export default function CreateScenarioModal({ isOpen, onClose, onCreateSuccess, 
               }
               className="w-full px-4 py-2.5 rounded-2xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500 transition"
             />
-          </div>
-
-          {/* Chọn Danh mục */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-              {isEnMode ? 'Category' : 'Chủ đề'}
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              {categories.map((cat) => (
-                <button
-                  type="button"
-                  key={cat.id}
-                  onClick={() => setCategory(cat.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                    category === cat.id
-                      ? 'bg-primary-600 text-white border-primary-600 shadow-sm'
-                      : 'bg-gray-50 dark:bg-gray-700/50 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-600'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
           </div>
 
           {/* Chọn Trình độ CEFR */}

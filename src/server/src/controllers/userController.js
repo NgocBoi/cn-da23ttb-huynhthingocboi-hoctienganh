@@ -11,18 +11,109 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const uploadsRootDir = path.join(__dirname, '../../uploads');
 
+const avgRounded = (nums = []) => {
+  const valid = nums.filter((n) => typeof n === 'number' && !Number.isNaN(n));
+  if (valid.length === 0) return null;
+  return Math.round(valid.reduce((sum, n) => sum + n, 0) / valid.length);
+};
+
+const extractSessionPronunciation = (session) => {
+  const summary = session?.feedback?.pronunciationSummary;
+  const assessedMsgs = (session?.messages || []).filter(
+    (m) => m?.sender === 'user' && m?.speechMetadata?.pronunciationAssessment
+  );
+
+  const summaryOverall = summary?.overallScore;
+  const overallScore =
+    typeof summaryOverall === 'number' && !Number.isNaN(summaryOverall)
+      ? Math.round(summaryOverall)
+      : avgRounded(
+          assessedMsgs.map((m) => m.speechMetadata.pronunciationAssessment?.pronScore)
+        );
+
+  if (typeof overallScore !== 'number') return null;
+
+  const accuracyScore =
+    typeof summary?.accuracyScore === 'number' && !Number.isNaN(summary.accuracyScore)
+      ? Math.round(summary.accuracyScore)
+      : avgRounded(
+          assessedMsgs.map((m) => m.speechMetadata.pronunciationAssessment?.accuracyScore)
+        );
+
+  const fluencyScore =
+    typeof summary?.fluencyScore === 'number' && !Number.isNaN(summary.fluencyScore)
+      ? Math.round(summary.fluencyScore)
+      : avgRounded(
+          assessedMsgs.map((m) => m.speechMetadata.pronunciationAssessment?.fluencyScore)
+        );
+
+  const prosodyScore =
+    typeof summary?.prosodyScore === 'number' && !Number.isNaN(summary.prosodyScore)
+      ? Math.round(summary.prosodyScore)
+      : avgRounded(
+          assessedMsgs.map((m) => m.speechMetadata.pronunciationAssessment?.prosodyScore)
+        );
+
+  const scenarioObj =
+    session?.scenarioId && typeof session.scenarioId === 'object' ? session.scenarioId : null;
+  const title =
+    session?.scenarioSnapshot?.title ||
+    scenarioObj?.titleVi ||
+    scenarioObj?.title ||
+    'Hội thoại AI';
+
+  return {
+    sessionId: String(session._id),
+    title,
+    date: session.endedAt || session.startedAt || session.createdAt,
+    overallScore,
+    accuracyScore,
+    fluencyScore,
+    prosodyScore,
+    turnsCount:
+      typeof summary?.assessedTurnsCount === 'number'
+        ? summary.assessedTurnsCount
+        : assessedMsgs.length
+  };
+};
+
 export const getProfile = async (req, res, next) => {
   try {
     const userId = req.user._id;
-    const [user, completedSessions, totalSessions] = await Promise.all([
+    const [user, completedSessions, totalSessions, pronunciationSessions] = await Promise.all([
       User.findById(userId),
       ConversationSession.countDocuments({ userId, status: 'completed', isDeleted: { $ne: true } }),
-      ConversationSession.countDocuments({ userId, isDeleted: { $ne: true } })
+      ConversationSession.countDocuments({ userId, isDeleted: { $ne: true } }),
+      ConversationSession.find({ userId, isDeleted: { $ne: true } })
+        .sort({ startedAt: 1 })
+        .select(
+          'scenarioId scenarioSnapshot.title startedAt endedAt createdAt feedback.pronunciationSummary messages.sender messages.speechMetadata.pronunciationAssessment'
+        )
+        .populate('scenarioId', 'title titleVi')
+        .lean()
     ]);
 
     if (!user) {
       throw new AppError('Không tìm thấy tài khoản người dùng', 404, 'USER_NOT_FOUND');
     }
+
+    const allScored = pronunciationSessions
+      .map(extractSessionPronunciation)
+      .filter(Boolean);
+    const oneYearAgo = new Date();
+    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+    oneYearAgo.setDate(1);
+    oneYearAgo.setHours(0, 0, 0, 0);
+
+    const history = allScored
+      .filter((item) => {
+        const d = item?.date ? new Date(item.date) : null;
+        return d && !Number.isNaN(d.getTime()) && d >= oneYearAgo;
+      })
+      .slice(-500);
+    const allScores = allScored.map((item) => item.overallScore);
+    const latestScore = allScores.length > 0 ? allScores[allScores.length - 1] : null;
+    const prevScore = allScores.length >= 2 ? allScores[allScores.length - 2] : null;
 
     res.status(200).json({
       status: 'success',
@@ -33,6 +124,17 @@ export const getProfile = async (req, res, next) => {
           xp: user.xp || 0,
           completedSessions,
           totalSessions
+        },
+        pronunciationStats: {
+          averageScore: avgRounded(allScores),
+          bestScore: allScores.length > 0 ? Math.max(...allScores) : null,
+          latestScore,
+          trendDelta:
+            typeof latestScore === 'number' && typeof prevScore === 'number'
+              ? latestScore - prevScore
+              : null,
+          totalAssessedSessions: allScored.length,
+          history
         }
       }
     });

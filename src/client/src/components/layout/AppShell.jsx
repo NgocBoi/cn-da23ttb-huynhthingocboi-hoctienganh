@@ -6,7 +6,7 @@ export default function AppShell({ children }) {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   return (
-    <div className="min-h-screen flex bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 transition-colors">
+    <div className="min-h-screen flex bg-[#F8FAFC] dark:bg-gray-900 text-gray-900 dark:text-gray-100 transition-colors">
       {/* Sidebar cố định bên trái (Desktop) và dạng ngăn kéo khi nhấn nút menu (Mobile) */}
       <Sidebar
         mobileOpen={mobileSidebarOpen}
@@ -14,7 +14,7 @@ export default function AppShell({ children }) {
       />
 
       {/* Cột nội dung chính */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 bg-[#F8FAFC] dark:bg-gray-900">
         {/* Top Header Bar */}
         <HeaderBar onOpenMobileMenu={() => setMobileSidebarOpen(true)} />
 

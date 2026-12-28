@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { Volume2, ChevronDown, ChevronUp, PlayCircle, X, ExternalLink } from 'lucide-react';
+import { Volume2, ExternalLink } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import useSpeechSynthesis from '../hooks/useSpeechSynthesis';
 
@@ -416,8 +416,8 @@ function PhonemeGridSection({ title, items, selectedId, playingId, onSelectItem 
         <div className="flex-1 h-px bg-gray-200 dark:bg-gray-700/80" />
       </div>
 
-      {/* Lưới 3 cột giống thiết kế tham khảo */}
-      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+      {/* Lưới thẻ âm gọn 3–4 cột */}
+      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
         {items.map((item) => {
           const isSelected = selectedId === item.id;
           const isPlaying = playingId === item.id;
@@ -428,22 +428,22 @@ function PhonemeGridSection({ title, items, selectedId, playingId, onSelectItem 
               type="button"
               onClick={() => onSelectItem(item)}
               aria-label={`${item.symbol} - ${item.word}`}
-              className={`group rounded-2xl border-2 px-3 py-3.5 sm:py-4 flex flex-col items-center justify-center text-center transition-all duration-150 cursor-pointer select-none ${
+              className={`group rounded-2xl border-2 px-2.5 py-3 flex flex-col items-center justify-center text-center transition-all duration-150 cursor-pointer select-none ${
                 isPlaying
                   ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 ring-4 ring-emerald-500/15 scale-[0.98]'
                   : isSelected
-                  ? 'bg-emerald-50/60 dark:bg-gray-800 border-emerald-500 shadow-sm'
+                  ? 'bg-emerald-50/70 dark:bg-gray-800 border-emerald-500 shadow-sm'
                   : 'bg-white dark:bg-gray-800/90 border-gray-200 dark:border-gray-700/90 hover:border-emerald-400 dark:hover:border-emerald-500/70 hover:shadow-sm active:scale-[0.98]'
               }`}
             >
-              <span className="text-xl sm:text-2xl font-extrabold text-gray-900 dark:text-white leading-tight font-sans">
+              <span className="text-lg sm:text-xl font-extrabold text-gray-900 dark:text-white leading-tight font-sans">
                 {item.symbol}
               </span>
-              <span className="mt-0.5 text-xs sm:text-sm font-medium text-gray-500 dark:text-gray-400">
+              <span className="mt-0.5 text-xs font-medium text-gray-500 dark:text-gray-400 truncate max-w-full">
                 {item.word}
               </span>
               <span
-                className={`mt-2.5 h-1.5 w-9 sm:w-11 rounded-full transition-colors ${
+                className={`mt-2 h-1.5 w-8 sm:w-10 rounded-full transition-colors ${
                   isPlaying || isSelected
                     ? 'bg-emerald-500 dark:bg-emerald-400'
                     : 'bg-gray-200 dark:bg-gray-700 group-hover:bg-emerald-300 dark:group-hover:bg-emerald-700'
@@ -462,9 +462,7 @@ export default function PronunciationPage() {
   const isEnMode = language === 'en';
   const tts = useSpeechSynthesis({ defaultRate: 0.85 });
 
-  const [selectedSound, setSelectedSound] = useState(null);
-  const [isDetailCollapsed, setIsDetailCollapsed] = useState(false);
-  const [videoSound, setVideoSound] = useState(null);
+  const [selectedSound, setSelectedSound] = useState(VOWELS[0]);
   const [playingId, setPlayingId] = useState(null);
   const [speakRate] = useState(0.85);
 
@@ -494,28 +492,6 @@ export default function PronunciationPage() {
       stopActiveAudio();
     };
   }, [stopActiveAudio]);
-
-  useEffect(() => {
-    if (!videoSound) return undefined;
-    const handleEsc = (e) => {
-      if (e.key === 'Escape') {
-        setVideoSound(null);
-      }
-    };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [videoSound]);
-
-  const handleOpenVideo = useCallback(
-    (item) => {
-      const youtubeId = item ? PHONEME_YOUTUBE_IDS[item.id] : null;
-      if (!youtubeId) return;
-      stopActiveAudio();
-      setPlayingId((prev) => (prev === item.id ? null : prev));
-      setVideoSound({ ...item, youtubeId });
-    },
-    [stopActiveAudio]
-  );
 
   const playSingleWord = useCallback(
     (itemId, word) => {
@@ -624,142 +600,102 @@ export default function PronunciationPage() {
   const handleSelectPhoneme = useCallback(
     (item) => {
       setSelectedSound(item);
-      setIsDetailCollapsed(false);
       playPhonemeWithWord(item);
     },
     [playPhonemeWithWord]
   );
 
+  const activeSound = selectedSound || VOWELS[0];
+  const activeYoutubeId = activeSound ? PHONEME_YOUTUBE_IDS[activeSound.id] : '';
+
   return (
-    <div
-      className={`max-w-3xl mx-auto space-y-7 animate-fadeIn ${
-        selectedSound && !isDetailCollapsed ? 'pb-48' : 'pb-20'
-      }`}
-    >
+    <div className="max-w-7xl mx-auto space-y-5 pb-12 animate-fadeIn">
       {/* Đầu trang */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h1 className="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white tracking-tight">
-            {isEnMode ? 'Pronunciation Guide' : 'Phát âm tiếng Anh'}
+            {isEnMode ? 'Pronunciation' : 'Phát âm'}
           </h1>
         </div>
       </div>
 
-      {/* Phần 1: Nguyên âm (15 âm) */}
-      <PhonemeGridSection
-        title={isEnMode ? 'Vowels' : 'Nguyên âm'}
-        items={VOWELS}
-        selectedId={selectedSound?.id}
-        playingId={playingId}
-        onSelectItem={handleSelectPhoneme}
-      />
+      {/* Bố cục chia 2 phần: Bên trái là thẻ IPA, Bên phải là khung Video + Hướng dẫn khẩu hình */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* PHẦN 1 (TRÁI): DANH SÁCH THẺ ÂM IPA */}
+        <div className="lg:col-span-7 space-y-6 order-2 lg:order-1">
+          <PhonemeGridSection
+            title={isEnMode ? 'Vowels' : 'Nguyên âm'}
+            items={VOWELS}
+            selectedId={activeSound?.id}
+            playingId={playingId}
+            onSelectItem={handleSelectPhoneme}
+          />
 
-      {/* Phần 2: Phụ âm (24 âm) */}
-      <PhonemeGridSection
-        title={isEnMode ? 'Consonants' : 'Phụ âm'}
-        items={CONSONANTS}
-        selectedId={selectedSound?.id}
-        playingId={playingId}
-        onSelectItem={handleSelectPhoneme}
-      />
+          <PhonemeGridSection
+            title={isEnMode ? 'Consonants' : 'Phụ âm'}
+            items={CONSONANTS}
+            selectedId={activeSound?.id}
+            playingId={playingId}
+            onSelectItem={handleSelectPhoneme}
+          />
+        </div>
 
-      {/* Khung chi tiết trượt nhẹ từ đáy màn hình khi chọn một âm */}
-      {selectedSound && (
-        <div className="fixed bottom-4 inset-x-0 md:left-64 z-30 px-4 pointer-events-none">
-          <div className="max-w-3xl mx-auto flex justify-end">
-            {isDetailCollapsed ? (
-              <div className="animate-slideUpSoft pointer-events-auto rounded-full bg-white/95 dark:bg-gray-800/95 backdrop-blur-md border border-emerald-200 dark:border-emerald-800/70 shadow-lg px-3.5 py-2 flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => playPhonemeWithWord(selectedSound)}
-                  className="w-7 h-7 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 flex items-center justify-center shrink-0 transition cursor-pointer"
-                  title={isEnMode ? 'Listen again' : 'Nghe lại'}
-                >
-                  <Volume2 className="w-3.5 h-3.5" />
-                </button>
-                {PHONEME_YOUTUBE_IDS[selectedSound.id] && (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenVideo(selectedSound)}
-                    className="w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shrink-0 transition cursor-pointer"
-                    title={isEnMode ? 'Watch video guide' : 'Xem video khẩu hình'}
-                  >
-                    <PlayCircle className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setIsDetailCollapsed(false)}
-                  className="flex items-center gap-2 text-xs font-bold text-gray-800 dark:text-gray-100 cursor-pointer"
-                  title={isEnMode ? 'Expand pronunciation tip' : 'Mở rộng hướng dẫn phát âm'}
-                >
-                  <span>/{selectedSound.symbol}/</span>
-                  <span className="text-emerald-600 dark:text-emerald-400">“{selectedSound.word}”</span>
-                  <ChevronUp className="w-4 h-4 text-gray-400" />
-                </button>
+        {/* PHẦN 2 (PHẢI): VIDEO HƯỚNG DẪN KHẨU HÌNH + NGHE MẪU & TỪ LUYỆN THÊM */}
+        <aside className="lg:col-span-5 lg:sticky lg:top-20 lg:mt-11 order-1 lg:order-2">
+          <div className="rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700/80 shadow-sm overflow-hidden">
+            {/* Khung Video YouTube Embed 16:9 */}
+            {activeYoutubeId && (
+              <div className="relative w-full aspect-video bg-black">
+                <iframe
+                  key={activeYoutubeId}
+                  src={`https://www.youtube-nocookie.com/embed/${activeYoutubeId}?rel=0&modestbranding=1`}
+                  title={`Pronunciation guide for /${activeSound.symbol}/ (${activeSound.word})`}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                  className="absolute inset-0 w-full h-full border-0"
+                />
               </div>
-            ) : (
-              <div
-                key={selectedSound.id}
-                className="w-full animate-slideUpSoft pointer-events-auto rounded-2xl bg-white/95 dark:bg-gray-800/95 backdrop-blur-md border border-emerald-200 dark:border-emerald-800/70 p-4 shadow-lg space-y-3"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <button
-                      type="button"
-                      onClick={() => playPhonemeWithWord(selectedSound)}
-                      className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 flex items-center justify-center shrink-0 transition cursor-pointer"
-                      title={isEnMode ? 'Listen again' : 'Nghe lại'}
-                    >
-                      <Volume2 className="w-5 h-5" />
-                    </button>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-lg font-black text-gray-900 dark:text-white">
-                          /{selectedSound.symbol}/
-                        </span>
-                        <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                          “{selectedSound.word}”
-                        </span>
-                      </div>
-                      <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5 leading-relaxed">
-                        {isEnMode ? selectedSound.tipEn : selectedSound.tipVi}
-                      </p>
-                    </div>
-                  </div>
+            )}
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {PHONEME_YOUTUBE_IDS[selectedSound.id] && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenVideo(selectedSound)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition shrink-0 cursor-pointer"
-                        title={isEnMode ? 'Watch mouth shape & tongue guide' : 'Xem video khẩu hình'}
-                      >
-                        <PlayCircle className="w-3.5 h-3.5" />
-                        <span>{isEnMode ? 'Video' : 'Xem video'}</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setIsDetailCollapsed(true)}
-                      aria-label={isEnMode ? 'Collapse details' : 'Thu gọn'}
-                      title={isEnMode ? 'Collapse' : 'Thu gọn'}
-                      className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/60 transition shrink-0 cursor-pointer"
-                    >
-                      <ChevronDown className="w-4 h-4" />
-                    </button>
-                  </div>
+            {/* Thông tin âm + Mẹo đặt khẩu hình & từ luyện thêm */}
+            <div className="p-4 sm:p-5 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-lg font-black text-gray-900 dark:text-white">
+                    /{activeSound.symbol}/
+                  </span>
+                  <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 truncate">
+                    &ldquo;{activeSound.word}&rdquo;
+                  </span>
                 </div>
 
-                {Array.isArray(selectedSound.moreWords) && selectedSound.moreWords.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-gray-100 dark:border-gray-700/70">
-                    <span className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 mr-1">
-                      {isEnMode ? 'More examples:' : 'Từ luyện thêm:'}
-                    </span>
-                    {selectedSound.moreWords.map((w) => {
-                      const chipId = `${selectedSound.id}_${w}`;
+                <button
+                  type="button"
+                  onClick={() => playPhonemeWithWord(activeSound)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shrink-0 cursor-pointer ${
+                    playingId === activeSound.id
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100'
+                  }`}
+                  title={isEnMode ? 'Listen' : 'Nghe lại'}
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>{isEnMode ? 'Listen' : 'Nghe mẫu'}</span>
+                </button>
+              </div>
+
+              <p className="text-xs sm:text-sm text-gray-700 dark:text-gray-200 leading-relaxed">
+                {isEnMode ? activeSound.tipEn : activeSound.tipVi}
+              </p>
+
+              {Array.isArray(activeSound.moreWords) && activeSound.moreWords.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold text-gray-500 dark:text-gray-400">
+                    {isEnMode ? 'Practice words:' : 'Từ luyện thêm:'}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeSound.moreWords.map((w) => {
+                      const chipId = `${activeSound.id}_${w}`;
                       const isChipPlaying = playingId === chipId;
                       return (
                         <button
@@ -778,86 +714,29 @@ export default function PronunciationPage() {
                       );
                     })}
                   </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Modal xem video hướng dẫn phát âm (Sounds American — YouTube Embed) */}
-      {videoSound && (
-        <div
-          onClick={() => setVideoSound(null)}
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`/${videoSound.symbol}/`}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-2xl overflow-hidden"
-          >
-            <div className="px-4 sm:px-5 py-3.5 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-lg font-black text-gray-900 dark:text-white">
-                    /{videoSound.symbol}/
-                  </span>
-                  <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                    “{videoSound.word}”
-                  </span>
                 </div>
-                <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                  {isEnMode
-                    ? 'American English Pronunciation Video Guide'
-                    : 'Hướng dẫn phát âm chi tiết (Chuẩn Anh–Mỹ)'}
-                </p>
-              </div>
+              )}
 
-              <button
-                type="button"
-                onClick={() => setVideoSound(null)}
-                aria-label={isEnMode ? 'Close video' : 'Đóng video'}
-                className="p-1.5 rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="relative w-full aspect-video bg-black">
-              <iframe
-                key={videoSound.youtubeId}
-                src={`https://www.youtube-nocookie.com/embed/${videoSound.youtubeId}?rel=0&modestbranding=1`}
-                title={`Pronunciation guide for /${videoSound.symbol}/ (${videoSound.word})`}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
-                className="absolute inset-0 w-full h-full border-0"
-              />
-            </div>
-
-            <div className="px-4 sm:px-5 py-3.5 bg-gray-50/80 dark:bg-gray-800/60 space-y-2">
-              <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">
-                {isEnMode ? videoSound.tipEn : videoSound.tipVi}
-              </p>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-500 dark:text-gray-400 pt-1 border-t border-gray-200/70 dark:border-gray-700/70">
-                <span>
-                  {isEnMode ? 'Source: Sounds American (YouTube)' : 'Nguồn: Sounds American (YouTube)'}
-                </span>
-                <a
-                  href={`https://www.youtube.com/watch?v=${videoSound.youtubeId}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
-                >
-                  <span>{isEnMode ? 'Open on YouTube' : 'Mở trên YouTube'}</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
+              {activeYoutubeId && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500 dark:text-gray-400 pt-2.5 border-t border-gray-100 dark:border-gray-700/80">
+                  <span>
+                    {isEnMode ? 'Source: Sounds American (YouTube)' : 'Nguồn: Sounds American (YouTube)'}
+                  </span>
+                  <a
+                    href={`https://www.youtube.com/watch?v=${activeYoutubeId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
+                  >
+                    <span>{isEnMode ? 'Open on YouTube' : 'Mở trên YouTube'}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        </aside>
+      </div>
     </div>
   );
 }

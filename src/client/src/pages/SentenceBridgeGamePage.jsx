@@ -17,6 +17,7 @@ import {
 } from '../services/gameService';
 import { loadGameWordsWithFallback } from '../utils/gameVocabLoader';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
+import GameExitConfirmModal from '../components/games/GameExitConfirmModal';
 
 function shuffleTokens(words) {
   const arr = [...words];
@@ -58,6 +59,7 @@ export default function SentenceBridgeGamePage() {
 
   const source = searchParams.get('source') || 'personal';
   const sourceTitle = location.state?.sourceTitle || '';
+  const customItems = location.state?.customItems || null;
 
   const [phase, setPhase] = useState('loading'); // 'loading' | 'playing' | 'ended'
   const [questions, setQuestions] = useState([]);
@@ -80,6 +82,7 @@ export default function SentenceBridgeGamePage() {
   const [isMascotRunning, setIsMascotRunning] = useState(false);
   const [autoNextSeconds, setAutoNextSeconds] = useState(0);
   const [speechDone, setSpeechDone] = useState(true);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const submittedRef = useRef(false);
   const speechFinishedRef = useRef(true);
   const loadRequestIdRef = useRef(0);
@@ -126,7 +129,7 @@ export default function SentenceBridgeGamePage() {
 
     try {
       const [wordsRes, recRes] = await Promise.all([
-        loadGameWordsWithFallback({ gameType: 'sentence_bridge', source, count: 5 }),
+        loadGameWordsWithFallback({ gameType: 'sentence_bridge', source, count: 5, customItems }),
         getGameRecordsApi().catch(() => null)
       ]);
       if (reqId !== loadRequestIdRef.current) return;
@@ -311,7 +314,7 @@ export default function SentenceBridgeGamePage() {
   }, [cancelSpeech, currentIdx, questions, prepareQuestion]);
 
   useEffect(() => {
-    if (spanStatus !== 'correct') return undefined;
+    if (spanStatus !== 'correct' || showExitConfirm) return undefined;
     if (autoNextSeconds > 0) {
       const timer = setTimeout(() => {
         setAutoNextSeconds((prev) => Math.max(0, prev - 1));
@@ -322,7 +325,7 @@ export default function SentenceBridgeGamePage() {
       handleNextSpan();
     }
     return undefined;
-  }, [spanStatus, autoNextSeconds, speechDone, handleNextSpan]);
+  }, [spanStatus, showExitConfirm, autoNextSeconds, speechDone, handleNextSpan]);
 
   // Vị trí mascot: đứng ở bờ trái (6.5%) và chạy qua bờ phải (93.5%) khi ghép đúng câu
   const mascotLeftPercent = mascotCrossed ? 93.5 : 6.5;
@@ -340,7 +343,7 @@ export default function SentenceBridgeGamePage() {
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            onClick={() => navigate('/games')}
+            onClick={() => (phase === 'playing' ? setShowExitConfirm(true) : navigate('/games'))}
             className="p-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 transition cursor-pointer shrink-0"
             title={text('Quay lại Trò chơi', 'Back to Games')}
           >
@@ -672,6 +675,16 @@ export default function SentenceBridgeGamePage() {
           )}
         </div>
       )}
+
+      <GameExitConfirmModal
+        open={showExitConfirm}
+        onCancel={() => setShowExitConfirm(false)}
+        onConfirm={() => {
+          clearAnimTimers();
+          cancelSpeech();
+          navigate('/games');
+        }}
+      />
     </div>
   );
 }

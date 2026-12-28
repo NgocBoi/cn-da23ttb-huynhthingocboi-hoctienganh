@@ -9,9 +9,18 @@ import {
 } from '../services/gameService';
 import { loadGameWordsWithFallback } from '../utils/gameVocabLoader';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
+import GameExitConfirmModal from '../components/games/GameExitConfirmModal';
 
 const GAME_DURATION = 60;
 const MAX_LIVES = 3;
+
+const FIXED_BUBBLE_SLOTS = [
+  { x: 22, y: 27 },
+  { x: 52, y: 23 },
+  { x: 80, y: 31 },
+  { x: 32, y: 69 },
+  { x: 68, y: 66 }
+];
 
 function shuffleList(items) {
   const arr = [...items];
@@ -36,13 +45,14 @@ export default function BubblePopGamePage() {
 
   const source = searchParams.get('source') || 'personal';
   const sourceTitle = location.state?.sourceTitle || '';
+  const customItems = location.state?.customItems || null;
 
   const [phase, setPhase] = useState('loading'); // 'loading' | 'playing' | 'ended'
   const [targetItem, setTargetItem] = useState(null);
   const [frameBubbles, setFrameBubbles] = useState([]);
   const [popEffects, setPopEffects] = useState([]);
-  const [missNotice, setMissNotice] = useState('');
   const [wrongFlash, setWrongFlash] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
 
   const [lives, setLives] = useState(MAX_LIVES);
   const [timeLeft, setTimeLeft] = useState(GAME_DURATION);
@@ -66,15 +76,10 @@ export default function BubblePopGamePage() {
   const submittedRef = useRef(false);
   const waveIdRef = useRef(0);
   const loadRequestIdRef = useRef(0);
-  const missTimerRef = useRef(null);
   const flashTimerRef = useRef(null);
   const burstTimersRef = useRef([]);
 
   const clearAllTimers = useCallback(() => {
-    if (missTimerRef.current) {
-      clearTimeout(missTimerRef.current);
-      missTimerRef.current = null;
-    }
     if (flashTimerRef.current) {
       clearTimeout(flashTimerRef.current);
       flashTimerRef.current = null;
@@ -141,22 +146,16 @@ export default function BubblePopGamePage() {
     waveIdRef.current += 1;
     const wId = waveIdRef.current;
 
-    const lanes = shuffleList([18, 34, 50, 66, 82]);
+    const slots = shuffleList(FIXED_BUBBLE_SLOTS);
     const nextBubbles = waveWords.map((item, idx) => {
-      const baseX = lanes[idx % lanes.length] + (Math.random() * 4 - 2);
+      const slot = slots[idx % slots.length];
       return {
         id: `b_${wId}_${idx}_${item.word}`,
         word: item.word,
         audioUrl: item.audioUrl || '',
         isTarget: item.word.toLowerCase() === nextTarget.word.toLowerCase(),
-        baseX,
-        x: baseX,
-        y: 96 + idx * 9 + Math.random() * 6,
-        speed: 11.5 + Math.random() * 4.5, // % height per second
-        amp: 2.0 + Math.random() * 1.6,
-        freq: 1.5 + Math.random() * 1.1,
-        phase: Math.random() * Math.PI * 2,
-        age: 0
+        x: slot.x + (Math.random() * 4 - 2),
+        y: slot.y + (Math.random() * 7 - 3.5)
       };
     });
 
@@ -222,12 +221,12 @@ export default function BubblePopGamePage() {
     setScore(0);
     setCombo(0);
     setXpEarned(0);
-    setMissNotice('');
     setWrongFlash(false);
+    setShowExitConfirm(false);
 
     try {
       const [wordsRes, recRes] = await Promise.all([
-        loadGameWordsWithFallback({ gameType: 'bubble_pop', source, count: 20 }),
+        loadGameWordsWithFallback({ gameType: 'bubble_pop', source, count: 20, customItems }),
         getGameRecordsApi().catch(() => null)
       ]);
       if (reqId !== loadRequestIdRef.current) return;
@@ -263,9 +262,9 @@ export default function BubblePopGamePage() {
     };
   }, [startNewGame, stopAudio, clearAllTimers]);
 
-  // Đồng hồ đếm ngược 60 giây
+  // Đồng hồ đếm ngược 60 giây (tạm dừng khi mở xác nhận thoát)
   useEffect(() => {
-    if (phase !== 'playing') return undefined;
+    if (phase !== 'playing' || showExitConfirm) return undefined;
     const interval = setInterval(() => {
       if (!activeRef.current) return;
       timeLeftRef.current -= 1;
@@ -276,79 +275,7 @@ export default function BubblePopGamePage() {
       }
     }, 1000);
     return () => clearInterval(interval);
-  }, [phase, endGame]);
-
-  // Vòng lặp quỹ đạo bong bóng bay lên (translateY + sin-wave X)
-  useEffect(() => {
-    if (phase !== 'playing') return undefined;
-    let rafId = null;
-    let lastTime = performance.now();
-
-    const tick = (now) => {
-      if (!activeRef.current) return;
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
-
-      let targetEscaped = false;
-      const surviving = [];
-
-      for (const b of bubblesRef.current) {
-        const nextAge = b.age + dt;
-        const nextY = b.y - b.speed * dt;
-        const nextX = Math.min(
-          85,
-          Math.max(15, b.baseX + Math.sin(nextAge * b.freq + b.phase) * b.amp)
-        );
-
-        if (nextY < -10) {
-          if (b.isTarget) {
-            targetEscaped = true;
-          }
-          continue;
-        }
-
-        surviving.push({
-          ...b,
-          age: nextAge,
-          y: nextY,
-          x: nextX
-        });
-      }
-
-      if (targetEscaped) {
-        const missedWord = targetRef.current?.word || '';
-        livesRef.current = Math.max(0, livesRef.current - 1);
-        comboRef.current = 0;
-        setLives(livesRef.current);
-        setCombo(0);
-        setWrongFlash(true);
-        setMissNotice(
-          text(`Trượt mất đáp án: "${missedWord}"`, `Missed: "${missedWord}"`)
-        );
-        if (missTimerRef.current) clearTimeout(missTimerRef.current);
-        missTimerRef.current = setTimeout(() => {
-          setWrongFlash(false);
-          setMissNotice('');
-        }, 1200);
-
-        if (livesRef.current <= 0) {
-          endGame();
-          return;
-        }
-        spawnNextWave(missedWord);
-      } else {
-        bubblesRef.current = surviving;
-        setFrameBubbles(surviving);
-      }
-
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-    };
-  }, [phase, endGame, spawnNextWave]);
+  }, [phase, showExitConfirm, endGame]);
 
   const handlePopBubble = (bubble) => {
     if (!activeRef.current || phase !== 'playing') return;
@@ -392,7 +319,7 @@ export default function BubblePopGamePage() {
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            onClick={() => navigate('/games')}
+            onClick={() => (phase === 'playing' ? setShowExitConfirm(true) : navigate('/games'))}
             className="p-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 transition cursor-pointer shrink-0"
             title={text('Quay lại Trò chơi', 'Back to Games')}
           >
@@ -471,80 +398,75 @@ export default function BubblePopGamePage() {
             </div>
           </div>
 
-          {/* Thanh mục tiêu phía trên */}
-          <div className="rounded-2xl bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
-            <div className="space-y-0.5 min-w-0 flex-1">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400 block">
-                {text('Bắn bong bóng khớp với nghĩa:', 'Pop the English word matching:')}
-              </span>
-              <p className="text-base sm:text-xl font-black text-emerald-700 dark:text-emerald-400 leading-snug break-words">
-                {targetItem?.meaning || '...'}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {Array.from({ length: MAX_LIVES }).map((_, idx) => {
-                const alive = idx < lives;
-                return (
-                  <Heart
-                    key={idx}
-                    className={`w-5 h-5 transition-transform ${
-                      alive
-                        ? 'text-rose-500 fill-rose-500 scale-100'
-                        : 'text-gray-300 dark:text-gray-600 scale-90'
-                    }`}
-                  />
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Khung chơi chính hình chữ nhật */}
+          {/* Khung chơi thống nhất: Từ khóa mục tiêu ở trên + Các bong bóng cố định bên dưới */}
           <div
-            className={`relative h-[450px] sm:h-[500px] rounded-3xl overflow-hidden border-2 transition-colors select-none cursor-crosshair bg-gradient-to-b from-sky-100 via-cyan-50 to-sky-200 dark:from-slate-900 dark:via-cyan-950/50 dark:to-slate-950 ${
+            className={`rounded-3xl overflow-hidden border-2 shadow-sm transition-colors ${
               wrongFlash
                 ? 'border-rose-500 animate-shake'
                 : 'border-cyan-200/90 dark:border-cyan-900/60'
             }`}
           >
-            {/* Thông báo khi để sổng bong bóng mục tiêu */}
-            {missNotice && (
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full bg-rose-600 text-white text-xs font-bold shadow-md animate-fadeIn">
-                {missNotice}
-              </div>
-            )}
-
-            {/* Bong bóng bay lên */}
-            {frameBubbles.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => handlePopBubble(b)}
-                style={{
-                  left: `${b.x}%`,
-                  top: `${b.y}%`
-                }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 max-w-[140px] sm:max-w-[176px] px-3 sm:px-4 py-2 sm:py-2.5 rounded-full bg-white/85 dark:bg-slate-800/85 backdrop-blur-xs border-2 border-cyan-400/80 dark:border-cyan-500/70 shadow-md hover:scale-110 hover:border-emerald-500 active:scale-95 transition-transform cursor-crosshair"
-              >
-                <span className="absolute top-1.5 left-3 w-2.5 h-1.5 rounded-full bg-white/90 -rotate-25 pointer-events-none" />
-                <span className="block text-xs sm:text-sm font-black text-gray-900 dark:text-white leading-tight text-center break-words">
-                  {b.word}
+            {/* Phần đầu: Từ khóa cần tìm & Tim mạng sống */}
+            <div className="px-4 sm:px-5 py-3.5 bg-white/95 dark:bg-gray-800/95 border-b border-cyan-100 dark:border-cyan-900/50 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0 flex-1">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400 block">
+                  {text('Bắn bong bóng khớp với nghĩa:', 'Pop the English word matching:')}
                 </span>
-              </button>
-            ))}
+                <p className="text-base sm:text-xl font-black text-emerald-700 dark:text-emerald-400 leading-snug break-words">
+                  {targetItem?.meaning || '...'}
+                </p>
+              </div>
 
-            {/* Hiệu ứng vỡ bọt nước */}
-            {popEffects.map((pop) => (
-              <div
-                key={pop.id}
-                style={{ left: `${pop.x}%`, top: `${pop.y}%` }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border-4 pointer-events-none animate-popBurst ${
-                  pop.variant === 'success'
-                    ? 'border-emerald-400 bg-emerald-300/30'
-                    : 'border-rose-400 bg-rose-300/30'
-                }`}
-              />
-            ))}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {Array.from({ length: MAX_LIVES }).map((_, idx) => {
+                  const alive = idx < lives;
+                  return (
+                    <Heart
+                      key={idx}
+                      className={`w-5 h-5 transition-transform ${
+                        alive
+                          ? 'text-rose-500 fill-rose-500 scale-100'
+                          : 'text-gray-300 dark:text-gray-600 scale-90'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Phần sân chơi: Các bong bóng cố định */}
+            <div className="relative h-[380px] sm:h-[420px] select-none cursor-crosshair bg-gradient-to-b from-sky-50 via-cyan-50/85 to-sky-100/90 dark:from-slate-900 dark:via-cyan-950/50 dark:to-slate-950">
+              {frameBubbles.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => handlePopBubble(b)}
+                  style={{
+                    left: `${b.x}%`,
+                    top: `${b.y}%`
+                  }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 max-w-[140px] sm:max-w-[176px] px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-full bg-white/95 dark:bg-slate-800/90 backdrop-blur-xs border-2 border-cyan-400/85 dark:border-cyan-500/70 shadow-md hover:scale-105 hover:border-emerald-500 active:scale-95 transition-transform cursor-pointer"
+                >
+                  <span className="absolute top-1.5 left-3 w-2.5 h-1.5 rounded-full bg-white/90 -rotate-25 pointer-events-none" />
+                  <span className="block text-xs sm:text-sm font-black text-gray-900 dark:text-white leading-tight text-center break-words">
+                    {b.word}
+                  </span>
+                </button>
+              ))}
+
+              {/* Hiệu ứng vỡ bọt nước */}
+              {popEffects.map((pop) => (
+                <div
+                  key={pop.id}
+                  style={{ left: `${pop.x}%`, top: `${pop.y}%` }}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border-4 pointer-events-none animate-popBurst ${
+                    pop.variant === 'success'
+                      ? 'border-emerald-400 bg-emerald-300/30'
+                      : 'border-rose-400 bg-rose-300/30'
+                  }`}
+                />
+              ))}
+            </div>
           </div>
         </div>
       ) : (
@@ -614,6 +536,17 @@ export default function BubblePopGamePage() {
           </div>
         </div>
       )}
+
+      <GameExitConfirmModal
+        open={showExitConfirm}
+        onCancel={() => setShowExitConfirm(false)}
+        onConfirm={() => {
+          activeRef.current = false;
+          clearAllTimers();
+          stopAudio();
+          navigate('/games');
+        }}
+      />
     </div>
   );
 }

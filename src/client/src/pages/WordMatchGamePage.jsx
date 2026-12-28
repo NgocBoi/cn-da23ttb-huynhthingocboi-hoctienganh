@@ -9,6 +9,7 @@ import {
 } from '../services/gameService';
 import { loadGameWordsWithFallback } from '../utils/gameVocabLoader';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
+import GameExitConfirmModal from '../components/games/GameExitConfirmModal';
 
 const GAME_DURATION = 45;
 
@@ -35,6 +36,7 @@ export default function WordMatchGamePage() {
 
   const source = searchParams.get('source') || 'personal';
   const sourceTitle = location.state?.sourceTitle || '';
+  const customItems = location.state?.customItems || null;
 
   const [phase, setPhase] = useState('loading'); // 'loading' | 'playing' | 'ended'
   const [tiles, setTiles] = useState([]);
@@ -53,6 +55,7 @@ export default function WordMatchGamePage() {
   const [xpEarned, setXpEarned] = useState(0);
   const [wonGame, setWonGame] = useState(false);
   const [usingFallback, setUsingFallback] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
 
   const submittedRef = useRef(false);
   const wonPendingRef = useRef(false);
@@ -125,7 +128,7 @@ export default function WordMatchGamePage() {
 
     try {
       const [wordsRes, recRes] = await Promise.all([
-        loadGameWordsWithFallback({ gameType: 'word_match', source, count: 6 }),
+        loadGameWordsWithFallback({ gameType: 'word_match', source, count: 6, customItems }),
         getGameRecordsApi().catch(() => null)
       ]);
       if (reqId !== loadRequestIdRef.current) return;
@@ -215,9 +218,9 @@ export default function WordMatchGamePage() {
     [totalPairs, updateUser, user, clearGameTimers]
   );
 
-  // Đồng hồ đếm ngược 45 giây
+  // Đồng hồ đếm ngược 45 giây (tạm dừng khi mở xác nhận thoát)
   useEffect(() => {
-    if (phase !== 'playing') return undefined;
+    if (phase !== 'playing' || showExitConfirm) return undefined;
     const interval = setInterval(() => {
       if (wonPendingRef.current || submittedRef.current) return;
       timeLeftRef.current -= 1;
@@ -232,7 +235,7 @@ export default function WordMatchGamePage() {
       }
     }, 1000);
     return () => clearInterval(interval);
-  }, [phase, finishGame]);
+  }, [phase, showExitConfirm, finishGame]);
 
   const handleTileClick = (tile) => {
     if (phase !== 'playing' || isLocked) return;
@@ -310,7 +313,7 @@ export default function WordMatchGamePage() {
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            onClick={() => navigate('/games')}
+            onClick={() => (phase === 'playing' ? setShowExitConfirm(true) : navigate('/games'))}
             className="p-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 transition cursor-pointer shrink-0"
             title={text('Quay lại Trò chơi', 'Back to Games')}
           >
@@ -509,6 +512,16 @@ export default function WordMatchGamePage() {
           </div>
         </div>
       )}
+
+      <GameExitConfirmModal
+        open={showExitConfirm}
+        onCancel={() => setShowExitConfirm(false)}
+        onConfirm={() => {
+          clearGameTimers();
+          stopAudio();
+          navigate('/games');
+        }}
+      />
     </div>
   );
 }

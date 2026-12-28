@@ -1,3 +1,4 @@
+import fs from 'fs';
 import {
   getVocabulariesService,
   createVocabularyService,
@@ -20,9 +21,16 @@ import {
 import {
   listVocabTopicsService,
   getTopicVocabDetailService,
-  getScenarioMasterVocabService
+  getScenarioMasterVocabService,
+  listFoundationStagesService,
+  getFoundationStageDetailService,
+  getMispronouncedWordsService
 } from '../services/masterVocabService.js';
 import { lookupWordService } from '../services/dictionaryService.js';
+import {
+  assessPronunciationFromFile,
+  isAzureSpeechConfigured
+} from '../services/azureSpeechService.js';
 
 export const getVocabularies = async (req, res, next) => {
   try {
@@ -251,13 +259,94 @@ export const getScenarioMasterVocab = async (req, res, next) => {
   try {
     const userId = req.user._id;
     const { slugOrId } = req.params;
-    const data = await getScenarioMasterVocabService(userId, decodeURIComponent(slugOrId));
+    const enrichVi = req.query.enrichVi === '1' || req.query.enrichVi === 'true';
+    const data = await getScenarioMasterVocabService(userId, decodeURIComponent(slugOrId), {
+      enrichVi
+    });
     res.status(200).json({
       success: true,
       data
     });
   } catch (error) {
     next(error);
+  }
+};
+
+export const getFoundationStages = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const data = await listFoundationStagesService(userId);
+    res.status(200).json({
+      success: true,
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getFoundationStageDetail = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const { cefr, stageNumber } = req.params;
+    const data = await getFoundationStageDetailService(userId, cefr, stageNumber);
+    res.status(200).json({
+      success: true,
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getMispronouncedWords = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    const data = await getMispronouncedWordsService(userId);
+    res.status(200).json({
+      success: true,
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const assessVocabPronunciation = async (req, res, next) => {
+  try {
+    const word = String(req.body?.word || '').trim();
+    if (!req.file?.path || !word) {
+      return res.status(400).json({
+        success: false,
+        message: 'Thiếu file ghi âm hoặc từ vựng cần chấm phát âm'
+      });
+    }
+
+    if (!isAzureSpeechConfigured()) {
+      return res.status(200).json({
+        success: true,
+        azureConfigured: false,
+        data: null
+      });
+    }
+
+    const assessment = await assessPronunciationFromFile({
+      audioFilePath: req.file.path,
+      referenceText: word,
+      language: 'en-US'
+    });
+
+    res.status(200).json({
+      success: true,
+      azureConfigured: true,
+      data: assessment
+    });
+  } catch (error) {
+    next(error);
+  } finally {
+    if (req.file?.path) {
+      await fs.promises.unlink(req.file.path).catch(() => {});
+    }
   }
 };
 

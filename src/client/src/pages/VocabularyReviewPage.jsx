@@ -9,7 +9,9 @@ import {
   ArrowRight,
   Sparkles,
   Loader2,
-  Lightbulb
+  Lightbulb,
+  Mic,
+  Square
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -17,9 +19,11 @@ import {
   getDailyReviewApi,
   getVocabulariesApi,
   updateVocabularyStatusApi,
-  evaluateVocabSentenceApi
+  evaluateVocabSentenceApi,
+  assessVocabPronunciationApi
 } from '../services/vocabularyService';
 import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis';
+import { convertBlobToWav16k } from '../utils/audioWavEncoder';
 
 const FALLBACK_DISTRACTORS = [
   { word: 'itinerary', meaning: 'lịch trình chuyến đi' },
@@ -118,6 +122,8 @@ export default function VocabularyReviewPage() {
   const customCardsFromState = location.state?.customCards || null;
   const fallbackCardsFromState = location.state?.fallbackCards || null;
   const scopedSetTitle = location.state?.setTitle || initialCollectionName || '';
+  const returnToPath = location.state?.returnTo || '/vocabularies';
+  const returnToState = location.state?.returnState || undefined;
 
   // Chế độ ôn: 'multiple_choice' | 'listen_type' | 'flashcard' | 'make_sentence'
   const [reviewMode] = useState(initialMode);
@@ -162,6 +168,38 @@ export default function VocabularyReviewPage() {
   // Thống kê kết quả phiên ôn tập
   const [resultsLog, setResultsLog] = useState([]);
   const [sessionXp, setSessionXp] = useState(0);
+
+  // Chấm điểm phát âm Azure ngay trên Flashcard
+  const [isRecordingPron, setIsRecordingPron] = useState(false);
+  const [isAssessingPron, setIsAssessingPron] = useState(false);
+  const [pronResult, setPronResult] = useState(null);
+  const [pronError, setPronError] = useState('');
+  const mediaRecorderRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const pronTimeoutRef = useRef(null);
+
+  const cleanupPronunciationRecorder = useCallback(() => {
+    if (pronTimeoutRef.current) {
+      clearTimeout(pronTimeoutRef.current);
+      pronTimeoutRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    mediaRecorderRef.current = null;
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    audioChunksRef.current = [];
+    setIsRecordingPron(false);
+  }, []);
 
   const loadPoolAndBuildSession = useCallback(async () => {
     setLoading(true);
@@ -262,8 +300,11 @@ export default function VocabularyReviewPage() {
 
   useEffect(() => {
     loadPoolAndBuildSession();
-    return () => stopAudio();
-  }, [loadPoolAndBuildSession, stopAudio]);
+    return () => {
+      stopAudio();
+      cleanupPronunciationRecorder();
+    };
+  }, [loadPoolAndBuildSession, stopAudio, cleanupPronunciationRecorder]);
 
   const currentCard = cards[currentIndex] || null;
 
@@ -276,6 +317,10 @@ export default function VocabularyReviewPage() {
     setSentenceInput('');
     setSentenceFeedback(null);
     setQuizFeedback(null);
+    setPronResult(null);
+    setPronError('');
+    setIsAssessingPron(false);
+    cleanupPronunciationRecorder();
 
     if (reviewMode === 'listen_type') {
       const timer = setTimeout(() => {
@@ -372,6 +417,113 @@ export default function VocabularyReviewPage() {
       setCurrentIndex((prev) => prev + 1);
     } else {
       setIsCompleted(true);
+    }
+  };
+
+  const handleTogglePronunciationRecord = async (e) => {
+    e.stopPropagation();
+    if (!currentCard || isAssessingPron) return;
+
+    if (isRecordingPron) {
+      if (pronTimeoutRef.current) {
+        clearTimeout(pronTimeoutRef.current);
+        pronTimeoutRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+        mediaRecorderRef.current.stop();
+      }
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setPronError(
+        text('Trình duyệt của bạn chưa hỗ trợ ghi âm micro.', 'Your browser does not support recording.')
+      );
+      return;
+    }
+
+    stopAudio();
+    setPronError('');
+    setPronResult(null);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const rawBlob = new Blob(audioChunksRef.current, { type: mimeType });
+        if (mediaStreamRef.current) {
+          mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+          mediaStreamRef.current = null;
+        }
+        mediaRecorderRef.current = null;
+        audioChunksRef.current = [];
+        setIsRecordingPron(false);
+
+        if (!rawBlob || rawBlob.size < 200) {
+          setPronError(
+            text('Chưa thu được giọng nói, vui lòng thử lại gần micro hơn.', 'Audio too short, please try again.')
+          );
+          return;
+        }
+
+        setIsAssessingPron(true);
+        try {
+          const wavBlob = await convertBlobToWav16k(rawBlob);
+          const res = await assessVocabPronunciationApi(wavBlob, currentCard.word);
+          if (res?.azureConfigured === false) {
+            setPronError(
+              text(
+                'Hệ thống chưa cấu hình Azure Speech key để chấm phát âm chi tiết.',
+                'Azure Speech pronunciation scoring is not configured on the server.'
+              )
+            );
+            return;
+          }
+          if (!res?.data) {
+            setPronError(
+              text(
+                'Không nhận diện rõ phát âm. Hãy đọc to, rõ từ này và thử lại.',
+                'Could not clearly recognize speech. Please pronounce clearly and try again.'
+              )
+            );
+            return;
+          }
+          setPronResult(res.data);
+        } catch (err) {
+          setPronError(
+            err?.response?.data?.message ||
+              text('Không thể chấm điểm phát âm lúc này.', 'Could not assess pronunciation right now.')
+          );
+        } finally {
+          setIsAssessingPron(false);
+        }
+      };
+
+      recorder.start();
+      setIsRecordingPron(true);
+
+      pronTimeoutRef.current = setTimeout(() => {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+          mediaRecorderRef.current.stop();
+        }
+      }, 5000);
+    } catch {
+      setPronError(
+        text('Không thể truy cập micro. Hãy cấp quyền micro cho trình duyệt.', 'Microphone access denied.')
+      );
+      cleanupPronunciationRecorder();
     }
   };
 
@@ -522,9 +674,9 @@ export default function VocabularyReviewPage() {
       <div className="flex items-center gap-3 min-w-0">
         <button
           type="button"
-          onClick={() => navigate('/vocabularies')}
+          onClick={() => navigate(returnToPath, { state: returnToState })}
           className="p-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 transition cursor-pointer shrink-0"
-          title={text('Quay lại Từ vựng', 'Back to Vocabulary')}
+          title={text('Quay lại', 'Back')}
         >
           <ArrowLeft className="w-4 h-4" />
         </button>
@@ -754,7 +906,7 @@ export default function VocabularyReviewPage() {
                     {currentCard.partOfSpeech && (
                       <p className="text-xs text-gray-500">{currentCard.partOfSpeech}</p>
                     )}
-                    <p className="text-xs text-gray-400 pt-3">
+                    <p className="text-xs text-gray-400 pt-1">
                       {text('Nhấn vào thẻ để xem nghĩa và ví dụ', 'Tap card to reveal meaning')}
                     </p>
                   </>
@@ -796,6 +948,94 @@ export default function VocabularyReviewPage() {
                     )}
                   </>
                 )}
+
+                {/* Chấm phát âm Azure ngay tại thẻ */}
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="pt-3 mt-2 border-t border-gray-100 dark:border-gray-700/80 w-full max-w-md flex flex-col items-center gap-2.5"
+                >
+                  <button
+                    type="button"
+                    disabled={isAssessingPron}
+                    onClick={handleTogglePronunciationRecord}
+                    className={`px-4 py-2 rounded-xl text-xs font-extrabold transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 ${
+                      isRecordingPron
+                        ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse'
+                        : 'bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    {isAssessingPron ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>{text('Đang chấm phát âm Azure...', 'Scoring with Azure...')}</span>
+                      </>
+                    ) : isRecordingPron ? (
+                      <>
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <span>{text('Dừng ghi âm để chấm điểm', 'Stop & Score')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-3.5 h-3.5" />
+                        <span>{text('Đọc thử & chấm phát âm Azure', 'Speak & Score Pronunciation')}</span>
+                      </>
+                    )}
+                  </button>
+
+                  {pronError && (
+                    <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                      {pronError}
+                    </p>
+                  )}
+
+                  {pronResult && (
+                    <div className="w-full p-3 rounded-xl bg-gray-50 dark:bg-gray-900/70 border border-gray-200/80 dark:border-gray-700 text-xs space-y-2 animate-fadeIn">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-gray-600 dark:text-gray-300">
+                          {text('Độ chuẩn xác phát âm:', 'Pronunciation Accuracy:')}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-lg font-black ${
+                            (pronResult.accuracyScore ?? pronResult.pronScore ?? 0) >= 80
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                              : (pronResult.accuracyScore ?? pronResult.pronScore ?? 0) >= 60
+                              ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                              : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {pronResult.accuracyScore ?? pronResult.pronScore ?? 0}/100 ·{' '}
+                          {(pronResult.accuracyScore ?? pronResult.pronScore ?? 0) >= 80
+                            ? text('Phát âm chuẩn', 'Great!')
+                            : (pronResult.accuracyScore ?? pronResult.pronScore ?? 0) >= 60
+                            ? text('Khá tốt, đọc rõ hơn chút nữa', 'Good, keep practicing')
+                            : text('Cần luyện thêm', 'Needs practice')}
+                        </span>
+                      </div>
+
+                      {Array.isArray(pronResult.words) && pronResult.words.length > 0 && (
+                        <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                          {pronResult.words.map((pw, pi) => {
+                            const s = pw.accuracyScore ?? 0;
+                            const badgeCls =
+                              s >= 80
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                                : s >= 60
+                                ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800';
+                            return (
+                              <span
+                                key={`${pw.word}_${pi}`}
+                                className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${badgeCls}`}
+                              >
+                                {pw.word} ({s})
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2.5">
