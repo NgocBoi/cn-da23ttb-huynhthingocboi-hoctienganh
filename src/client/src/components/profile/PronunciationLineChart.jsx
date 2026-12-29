@@ -5,13 +5,6 @@ import { useLanguage } from '../../contexts/LanguageContext';
 
 const RANGE_OPTIONS = [
   {
-    key: 'week',
-    labelVi: 'Tuần',
-    labelEn: 'Week',
-    subtitleVi: '7 ngày gần nhất',
-    subtitleEn: 'Last 7 days'
-  },
-  {
     key: 'month',
     labelVi: 'Tháng',
     labelEn: 'Month',
@@ -89,7 +82,7 @@ export default function PronunciationLineChart({ pronunciationStats, loading = f
   const isEnMode = language === 'en';
   const text = (vi, en) => (isEnMode ? en : vi);
 
-  const [range, setRange] = useState('week');
+  const [range, setRange] = useState('month');
   const [selectedMetric, setSelectedMetric] = useState('overallScore');
   const [hoveredSlotIdx, setHoveredSlotIdx] = useState(null);
 
@@ -109,14 +102,13 @@ export default function PronunciationLineChart({ pronunciationStats, loading = f
   const activeRangeCfg =
     RANGE_OPTIONS.find((r) => r.key === range) || RANGE_OPTIONS[0];
 
-  // Gom dữ liệu theo từng khung thời gian (Tuần: 7 ngày, Tháng: 30 ngày, Năm: 12 tháng)
+  // Gom dữ liệu theo từng khung thời gian (Tháng: 30 ngày, Năm: 12 tháng)
   const { slots, rangeSummary } = useMemo(() => {
     const now = new Date();
     const bucketDefs = [];
 
-    if (range === 'week' || range === 'month') {
-      const daysCount = range === 'week' ? 7 : 30;
-      for (let offset = daysCount - 1; offset >= 0; offset -= 1) {
+    if (range === 'month') {
+      for (let offset = 29; offset >= 0; offset -= 1) {
         const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
         const label = formatDayLabel(d);
         bucketDefs.push({
@@ -299,7 +291,7 @@ export default function PronunciationLineChart({ pronunciationStats, loading = f
           </div>
         </div>
 
-        {/* Chuyển đổi Tuần / Tháng / Năm */}
+        {/* Chuyển đổi Tháng / Năm */}
         <div
           role="tablist"
           aria-label={text('Chọn khoảng thời gian', 'Select timeframe')}
